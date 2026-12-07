@@ -23,8 +23,8 @@ public partial class Hud : CanvasLayer
 	/// <summary>Raised when the player chooses to get back to shoveling.</summary>
 	public event System.Action ResumeRequested;
 
-	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to lower the shovel   ·   Right Mouse to toss   ·   M music   ·   Esc pause";
-	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to lower the shovel   ·   A / RB to toss   ·   Y music   ·   Start pause";
+	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to lower the shovel   ·   hold Right Mouse to throw   ·   M music   ·   Esc pause";
+	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to lower the shovel   ·   hold A / RB to throw   ·   Y music   ·   Start pause";
 
 	static readonly Color Ink = new(0.97f, 0.97f, 1f);
 	static readonly Color Accent = new(1f, 0.78f, 0.5f);
@@ -248,7 +248,7 @@ public partial class Hud : CanvasLayer
 		_sub.Text = controller
 			? "D-pad to choose  ·  left/right to adjust  ·  B to go back outside"
 			: "Esc to go back outside  ·  - / + adjust volume while playing";
-		_goal.Text = "Clear the driveway, the front walk and the sidewalk.\nToss the snow onto the lawn.  "
+		_goal.Text = "Clear the driveway, the front walk and the sidewalk.\nHold to wind up a throw, steer left or right to throw to the side.\nToss the snow onto the lawn.  "
 			+ (controller ? "Back / View starts a fresh snowfall." : "N starts a fresh snowfall.");
 		if (changed && !_pause.Visible) FadeHint(); // show the new prompts briefly
 	}

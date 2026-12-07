@@ -37,21 +37,35 @@ public partial class SnowClump : Node3D
 		if (_age < Delay) return;
 		_mesh.Visible = true;
 
-		Velocity.Y -= 9.8f * dt;
-		Velocity *= 1f - 0.08f * dt;
-		Vector3 p = GlobalPosition + Velocity * dt;
 		_mesh.Rotation += _spin * dt;
+		Vector3 p = GlobalPosition;
+		switch (Step(Field, ref p, ref Velocity, dt))
+		{
+			case Flight.Landed: Land(p); return;
+			case Flight.Lost: QueueFree(); return;
+		}
+		GlobalPosition = p;
+	}
 
+	public enum Flight { Flying, Landed, Lost }
+
+	/// <summary>
+	/// One tick of a clump's flight. Shared by the clumps themselves and the aiming preview, so
+	/// the preview shows exactly where the snow will come down.
+	/// </summary>
+	public static Flight Step(SnowField field, ref Vector3 p, ref Vector3 v, float dt)
+	{
+		v.Y -= 9.8f * dt;
+		v *= 1f - 0.08f * dt;
+		p += v * dt;
 		// Hit the house: slide down and pile against the wall.
 		if (p.Z < SnowField.MinZ && Mathf.Abs(p.X) < 6.2f && p.Y < 5.6f)
 		{
-			Land(new Vector3(p.X, p.Y, SnowField.MinZ + 0.15f));
-			return;
+			p = new Vector3(p.X, p.Y, SnowField.MinZ + 0.15f);
+			return Flight.Landed;
 		}
-
-		GlobalPosition = p;
-		if (p.Y <= Field.SurfaceHeight(p)) Land(p);
-		else if (p.Y < -3f) QueueFree();
+		if (p.Y <= field.SurfaceHeight(p)) return Flight.Landed;
+		return p.Y < -3f ? Flight.Lost : Flight.Flying;
 	}
 
 	void Land(Vector3 p)

@@ -14,7 +14,8 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 | Walk | WASD / arrow keys | Left stick |
 | Look | Mouse | Right stick |
 | Lower the shovel | Hold left mouse | Hold RT (or LB) |
-| Toss the load | Right mouse, Space or E | A or RB |
+| Throw the load | Hold right mouse, Space or E, then let go | Hold A or RB, then let go |
+| Throw to the side | Hold A or D while winding up | Left stick left/right while winding up |
 | Music on/off | M | Y |
 | New snowfall | N | Back / View |
 | Volume down / up | - / + | D-pad down / up |
@@ -49,8 +50,12 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
   After that, the extra snow builds into a soft ridge in front of the blade. The ridge is part of
   the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
   it stays where it is and settles.
-- **Toss.** Thrown snow flies in an arc and lands as a soft mound. Loose snow settles to a
-  natural angle of repose.
+- **Throw.** Hold the throw button to wind up: a tap flicks snow just aside, a full wind-up
+  flings it across the yard. Steer left or right while winding up to throw over that shoulder.
+  With snow in the scoop, a faint dotted arc and a ring show where it will land. Thrown snow
+  lands as a soft mound, and loose snow settles to a natural angle of repose.
+- **Working blade.** While the shovel button is held, your arms set the blade down on the
+  ground and keep it at a shallow angle, so its front edge catches even thin leftover scraps.
 - **A heavy shovel feels heavy.** Deep drifts and a full blade slow you down a little.
 - **Procedural audio.** Wind, the scrape of the blade, footstep crunches, landing thumps and a
   gentle music-box melody are all generated in code. There are no audio files.
@@ -96,7 +101,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--pad` (simulated gamepad input), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 

@@ -14,8 +14,9 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title, _pad, _release;
+	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw;
 	float _turn = 0.35f;
+	float _charge = -1f, _side;
 	int _frame;
 
 	public static void Attach(Node parent, Player player, SnowField field, Hud hud)
@@ -28,12 +29,16 @@ public partial class DebugTools : Node
 			if (a.StartsWith("--screenshot=")) tools._shot = a.Substring(13);
 			else if (a.StartsWith("--frames=")) tools._shotFrame = a.Substring(9).ToInt();
 			else if (a == "--demo") tools._demo = true;
+			else if (a == "--scraps") tools._scraps = true;
+			else if (a == "--throw") tools._throw = true;
 			else if (a == "--scrape") tools._scrape = true;
 			else if (a == "--toss") tools._toss = true;
 			else if (a == "--title") tools._title = true;
 			else if (a == "--pad") tools._pad = true;
 			else if (a == "--release") tools._release = true;
 			else if (a.StartsWith("--turn=")) tools._turn = a.Substring(7).ToFloat();
+			else if (a.StartsWith("--charge=")) tools._charge = a.Substring(9).ToFloat();
+			else if (a.StartsWith("--side=")) tools._side = a.Substring(7).ToFloat();
 			else if (a.StartsWith("--pose="))
 			{
 				var v = a.Substring(7).Split(',');
@@ -53,7 +58,14 @@ public partial class DebugTools : Node
 		{
 			if (!_pad) _hud.SetPaused(_title);
 			if (_scrape) _player.Shovel.ForceScrape = true;
-			if (_demo) Demo();
+			if (_demo || _scraps) Demo();
+			if (_scraps) Scraps();
+			if (_charge >= 0f)
+			{
+				_player.Shovel.DebugLoad(Shovel.Capacity);
+				_player.Shovel.ForceCharge = _charge;
+				_player.Shovel.ForceSide = _side;
+			}
 		}
 		if (_pad) SimulatePad();
 		if (_toss && _frame % 40 == 20) _player.Shovel.DebugToss(Shovel.Capacity);
@@ -81,6 +93,9 @@ public partial class DebugTools : Node
 			Axis(JoyAxis.RightX, _turn);
 		}
 		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
+		if (_throw && _frame == 45) { Axis(JoyAxis.LeftY, 0f); Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftX, 1f); Press(JoyButton.RightShoulder, true); }
+		if (_throw && _frame == 85) { Press(JoyButton.RightShoulder, false); Axis(JoyAxis.LeftX, 0f); }
+		if (_throw && _frame % 10 == 0 && _frame >= 40) GD.Print($"throw frame {_frame}: load={_player.Shovel.LoadFraction:P0}");
 		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release) Axis(JoyAxis.TriggerRight, 0f); }
 		if (_frame % 30 == 0)
 			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1} scooped={_player.Shovel.StatScooped * 1000f:F1}L shoved={_player.Shovel.StatShoved * 1000f:F1}L pressed={_player.Shovel.StatPressed * 1000f:F1}L");
@@ -91,6 +106,17 @@ public partial class DebugTools : Node
 
 	static void Axis(JoyAxis a, float v) =>
 		Input.ParseInputEvent(new InputEventJoypadMotion { Axis = a, AxisValue = v, Device = 0 });
+
+	/// <summary>Leave thin leftover bits of snow on the cleared part of the driveway.</summary>
+	void Scraps()
+	{
+		var rng = new RandomNumberGenerator { Seed = 7 };
+		for (int n = 0; n < 40; n++)
+		{
+			var p = new Vector3(rng.RandfRange(-4.2f, -1.3f), 0, rng.RandfRange(-2f, 6f));
+			_field.Deposit(p, rng.RandfRange(0.0008f, 0.003f), rng.RandfRange(0.1f, 0.2f));
+		}
+	}
 
 	/// <summary>Shovel part of the driveway and throw the snow onto the lawn.</summary>
 	void Demo()

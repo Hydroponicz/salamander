@@ -20,7 +20,9 @@ public partial class Shovel : Node3D
 	const float SpillPerMetre = 0.22f;       // fraction of the pushed pile shed per metre walked
 
 	const float ShaftLength = 1.15f;
-	const float ArmReach = 0.15f;            // how far your arms can lower the blade to meet the ground
+	const float ArmReach = 0.8f;             // how far your arms can lower the blade to meet the ground
+	static readonly float BladeAngle = Mathf.DegToRad(26f);   // blade plate relative to the shaft
+	static readonly float WorkingTilt = Mathf.DegToRad(-9f);  // front edge down, like pushing a real shovel
 	const float EdgeBite = 0.02f;            // the metal edge scrapes slightly below the blade's underside
 
 	// Scoop geometry in blade space (underside of the plate).
@@ -43,7 +45,7 @@ public partial class Shovel : Node3D
 	static readonly Vector3 IdlePos = new(0.30f, -0.25f, -0.28f);
 	static readonly Vector3 IdleRot = new(Mathf.DegToRad(-6f), Mathf.DegToRad(7f), Mathf.DegToRad(-5f));
 	static readonly Vector3 ScrapePos = new(0.20f, -0.42f, -0.30f);
-	static readonly Vector3 ScrapeRot = new(Mathf.DegToRad(-14f), Mathf.DegToRad(3f), Mathf.DegToRad(-2f));
+	static readonly Vector3 ScrapeRot = new(Mathf.DegToRad(-14f), Mathf.DegToRad(3f), Mathf.DegToRad(-0.5f));
 
 	// Two copies of the shovel's frame: _body is where the shovel really is (steady, used for all
 	// collision with snow and objects), _pivot is what you see, which adds sway, walking bob and a
@@ -55,6 +57,21 @@ public partial class Shovel : Node3D
 	MeshInstance3D _loadMesh;
 	float _scrapeBlend;
 	float _tossT = 1f;
+
+	// Throwing: hold the toss button to wind up (longer = farther), steer to either side with
+	// the strafe keys / left stick, and let go to throw. While winding up with snow in the scoop,
+	// a faint dotted arc shows where it will land.
+	const float ChargeTime = 0.85f;          // seconds to a full wind-up
+	const float TapSpeed = 3.6f, FullSpeed = 8.6f;
+	const float SideAngle = 62f;             // degrees off straight ahead for a side throw
+	bool _charging;
+	float _charge, _wind, _side, _tossSide, _tossPower, _chargeRumble;
+	public float ForceCharge = -1f, ForceSide;   // used by the debug/screenshot tools
+	MeshInstance3D[] _arcDots;
+	MeshInstance3D _landRing;
+	StandardMaterial3D _arcMat;
+	readonly System.Collections.Generic.List<Vector3> _arcPath = new();
+	float _arcPhase;
 	float _cooldown;
 	float _intensity;
 	Vector2 _sway;
@@ -93,7 +110,7 @@ public partial class Shovel : Node3D
 		AddChild(_pivot);
 		_body = new Node3D();
 		AddChild(_body);
-		_bodyBlade = new Node3D { Position = new Vector3(0, 0, -ShaftLength), Rotation = new Vector3(Mathf.DegToRad(26f), 0, 0) };
+		_bodyBlade = new Node3D { Position = new Vector3(0, 0, -ShaftLength), Rotation = new Vector3(BladeAngle, 0, 0) };
 		_body.AddChild(_bodyBlade);
 
 		var wood = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.42f, 0.24f), Roughness = 0.65f };
@@ -125,6 +142,33 @@ public partial class Shovel : Node3D
 			SnowField.SnowMaterial, new Vector3(0, -0.012f, -0.19f), Vector3.Zero);
 		_loadMesh.Visible = false;
 
+		// Aiming preview: soft dots drifting along the arc and a ring where the snow will land.
+		_arcMat = new StandardMaterial3D
+		{
+			ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+			Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+			AlbedoColor = new Color(0.93f, 0.97f, 1f, 0f),
+			NoDepthTest = false,
+		};
+		var dotMesh = new SphereMesh { Radius = 0.03f, Height = 0.06f, RadialSegments = 8, Rings = 4 };
+		_arcDots = new MeshInstance3D[16];
+		for (int n = 0; n < _arcDots.Length; n++)
+		{
+			_arcDots[n] = new MeshInstance3D
+			{
+				Mesh = dotMesh, MaterialOverride = _arcMat, TopLevel = true, Visible = false,
+				CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+			};
+			AddChild(_arcDots[n]);
+		}
+		_landRing = new MeshInstance3D
+		{
+			Mesh = new TorusMesh { InnerRadius = 0.22f, OuterRadius = 0.3f, Rings = 32, RingSegments = 6 },
+			MaterialOverride = _arcMat, TopLevel = true, Visible = false,
+			CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+		};
+		AddChild(_landRing);
+
 		Apply(0f);
 	}
 
@@ -153,7 +197,8 @@ public partial class Shovel : Node3D
 		float dt = (float)delta;
 		_cooldown -= dt;
 
-		bool want = (ForceScrape || (Player.InputEnabled && Input.IsActionPressed("scrape"))) && _tossT >= 1f;
+		UpdateThrow(dt);
+		bool want = (ForceScrape || (Player.InputEnabled && Input.IsActionPressed("scrape"))) && _tossT >= 1f && !_charging;
 		Scraping = want;
 		_scrapeBlend = Mathf.MoveToward(_scrapeBlend, want ? 1f : 0f, dt * 9f);
 
@@ -164,8 +209,6 @@ public partial class Shovel : Node3D
 		_intensity = Mathf.Lerp(_intensity, target, 1f - Mathf.Exp(-14f * dt));
 		Audio?.SetScrape(_intensity);
 
-		if (Player.InputEnabled && Input.IsActionJustPressed("toss") && _cooldown <= 0f)
-			Toss();
 
 		// Soft haptics on a gamepad: a gentle grainy hum while the blade bites into snow.
 		_rumbleTimer -= dt;
@@ -373,33 +416,105 @@ public partial class Shovel : Node3D
 		Input.StartJoyVibration(GameState.ControllerDevice, Mathf.Clamp(weak, 0f, 1f), Mathf.Clamp(strong, 0f, 1f), seconds);
 	}
 
+	public void DebugLoad(float volume) => Load = volume;
+
 	public void DebugToss(float volume)
 	{
 		Load = volume;
-		Toss();
+		Toss(0.45f, 0f);
 	}
 
-	void Toss()
+	/// <summary>Wind-up while the toss button is held; the throw happens on release.</summary>
+	void UpdateThrow(float dt)
 	{
-		_tossT = 0f;
-		_cooldown = 0.55f;
-		float vol = Load;
-		Load = 0f;
-		Audio?.PlayWhoosh(vol > 0.001f ? 1f : 0.5f);
-		Rumble(0.25f, vol > 0.001f ? 0.35f + 0.4f * Mathf.Clamp(vol / Capacity, 0f, 1f) : 0.1f, 0.14f);
-		if (vol <= 0.001f) return;
+		if (ForceCharge >= 0f)
+		{
+			_charging = true;
+			_charge = ForceCharge;
+			_side = ForceSide;
+			return;
+		}
+		if (!_charging)
+		{
+			if (Player.InputEnabled && _tossT >= 1f && _cooldown <= 0f && Input.IsActionJustPressed("toss"))
+			{
+				_charging = true;
+				_charge = 0f;
+				_side = 0f;
+			}
+			return;
+		}
+		if (!Player.InputEnabled)
+		{
+			_charging = false;   // paused mid wind-up: just lower the shovel again
+			return;
+		}
 
+		_charge = Mathf.Min(1f, _charge + dt / ChargeTime);
+		float aim = Input.GetAxis("move_left", "move_right");
+		float target = Mathf.Abs(aim) > 0.35f ? Mathf.Sign(aim) : 0f;
+		_side = Mathf.MoveToward(_side, target, dt * 5f);
+
+		// A soft hum on a gamepad that swells as you wind up.
+		_chargeRumble -= dt;
+		if (_chargeRumble <= 0f)
+		{
+			_chargeRumble = 0.09f;
+			Rumble(0.04f + 0.22f * _charge * _charge, 0f, 0.12f);
+		}
+
+		if (!Input.IsActionPressed("toss"))
+		{
+			_charging = false;
+			Toss(_charge, _side);
+		}
+	}
+
+	/// <summary>Throw speed for a wind-up amount: a tap flicks snow just aside, a full wind-up flings it.</summary>
+	static float ThrowSpeed(float charge) => Mathf.Lerp(TapSpeed, FullSpeed, Mathf.SmoothStep(0f, 1f, charge));
+
+	/// <summary>Starting point and velocity of the snow for a throw (the middle of the spread).</summary>
+	void ThrowStart(float charge, float side, out Vector3 start, out Vector3 vel)
+	{
 		Vector3 fwd = Player.FlatForward;
 		Vector3 right = Player.FlatRight;
+		float yaw = Mathf.DegToRad(SideAngle) * side;
+		Vector3 dir = (fwd * Mathf.Cos(yaw) + right * Mathf.Sin(yaw)).Normalized();
 		float ang = Mathf.Clamp(Mathf.DegToRad(36f) + Player.Pitch * 0.6f, Mathf.DegToRad(12f), Mathf.DegToRad(70f));
-		Vector3 start = _bodyBlade.GlobalPosition + fwd * 0.2f + Vector3.Up * 0.25f;
+		start = ReleasePoint() + dir * 0.2f + Vector3.Up * 0.25f;
+		vel = (dir * Mathf.Cos(ang) + Vector3.Up * Mathf.Sin(ang)) * ThrowSpeed(charge);
+	}
+
+	/// <summary>Where the blade is at the moment of release: the shovel's carrying pose.</summary>
+	Vector3 ReleasePoint()
+	{
+		var carry = new Transform3D(Basis.FromEuler(IdleRot), IdlePos);
+		return (GlobalTransform * carry * _bodyBlade.Transform).Origin;
+	}
+
+	void Toss(float charge, float side)
+	{
+		_tossT = 0f;
+		_tossSide = side;
+		_tossPower = charge;
+		_cooldown = 0.3f;
+		float vol = Load;
+		Load = 0f;
+		Audio?.PlayWhoosh(vol > 0.001f ? 0.55f + 0.45f * charge : 0.35f + 0.25f * charge);
+		Rumble(0.15f + 0.2f * charge, vol > 0.001f ? (0.2f + 0.4f * charge) * (0.5f + 0.5f * Mathf.Clamp(vol / Capacity, 0f, 1f)) : 0.08f, 0.14f);
+		if (vol <= 0.001f) return;
+
+		ThrowStart(charge, side, out Vector3 start, out Vector3 baseVel);
+		Vector3 right = Player.FlatRight;
+		Vector3 across = new Vector3(-baseVel.Z, 0, baseVel.X).Normalized();
 		int pieces = vol > 0.02f ? 5 : 3;
 		var parent = GetTree().CurrentScene;
 		for (int n = 0; n < pieces; n++)
 		{
-			float speed = 6.2f + _rng.RandfRange(-0.6f, 0.6f);
-			float a = ang + _rng.RandfRange(-0.08f, 0.08f);
-			Vector3 vel = (fwd * Mathf.Cos(a) + Vector3.Up * Mathf.Sin(a)) * speed + right * _rng.RandfRange(-0.45f, 0.45f);
+			// A little spread so the load lands as a loose heap, not one lump.
+			Vector3 vel = baseVel * (1f + _rng.RandfRange(-0.07f, 0.07f))
+				+ Vector3.Up * _rng.RandfRange(-0.35f, 0.35f)
+				+ across * _rng.RandfRange(-0.4f, 0.4f);
 			var clump = new SnowClump
 			{
 				Field = Field,
@@ -419,11 +534,63 @@ public partial class Shovel : Node3D
 		_tossT = Mathf.Min(1f, _tossT + dt / 0.5f);
 		_sway = _sway.Lerp(Vector2.Zero, 1f - Mathf.Exp(-8f * dt));
 		_jiggleT += dt;
+		float windTarget = _charging ? Mathf.SmoothStep(0f, 1f, _charge) : 0f;
+		_wind = Mathf.Lerp(_wind, windTarget, 1f - Mathf.Exp(-(_charging ? 12f : 22f) * dt));
 		Apply(dt);
+		UpdatePreview(dt);
 
 		_loadMesh.Visible = Load > 0.0005f;
 		float f = LoadFraction;
 		_loadMesh.Scale = new Vector3(0.8f + 0.15f * f, 0.12f + 0.38f * f, 0.62f + 0.14f * f);
+	}
+
+	/// <summary>Show where the snow in the scoop would land if you let go now.</summary>
+	void UpdatePreview(float dt)
+	{
+		bool show = _charging && Load > 0.001f && Player != null && Field != null;
+		float alpha = show ? Mathf.Clamp(_charge * 6f, 0f, 1f) * 0.75f : 0f;
+		_arcMat.AlbedoColor = _arcMat.AlbedoColor with { A = Mathf.Lerp(_arcMat.AlbedoColor.A, alpha, 1f - Mathf.Exp(-14f * dt)) };
+		bool visible = _arcMat.AlbedoColor.A > 0.01f && Player != null && Field != null;
+		_landRing.Visible = visible;
+		foreach (var d in _arcDots) d.Visible = visible;
+		if (!visible) return;
+		if (!show) return;   // fading out: leave the last arc in place
+
+		// Fly a clump exactly as SnowClump will.
+		ThrowStart(_charge, _side, out Vector3 p, out Vector3 v);
+		_arcPath.Clear();
+		_arcPath.Add(p);
+		const float step = 1f / 60f;
+		var result = SnowClump.Flight.Flying;
+		for (int n = 0; n < 300 && result == SnowClump.Flight.Flying; n++)
+		{
+			result = SnowClump.Step(Field, ref p, ref v, step);
+			_arcPath.Add(p);
+		}
+
+		// Dots drift gently along the arc toward the landing spot.
+		_arcPhase = (_arcPhase + dt * 1.4f) % 1f;
+		int last = _arcPath.Count - 1;
+		for (int n = 0; n < _arcDots.Length; n++)
+		{
+			float t = (n + _arcPhase) / _arcDots.Length;
+			float f = Mathf.Lerp(0.12f, 0.97f, t) * last;
+			int i = Mathf.Min((int)f, last - 1);
+			_arcDots[n].GlobalPosition = _arcPath[i].Lerp(_arcPath[i + 1], f - i);
+			// Kept a similar size on screen whether near or far, and smallest at the ends.
+			float dist = _arcDots[n].GlobalPosition.DistanceTo(Player.Camera.GlobalPosition);
+			float size = (Mathf.Sin(t * Mathf.Pi) * 0.6f + 0.4f) * Mathf.Clamp(dist * 0.32f, 0.6f, 3f);
+			_arcDots[n].Scale = Vector3.One * size;
+		}
+
+		Vector3 land = _arcPath[last];
+		bool wall = land.Z <= SnowField.MinZ + 0.16f && land.Y > Field.SurfaceHeight(land) + 0.05f;
+		float ground = Field.SurfaceHeight(land);
+		float r = Mathf.Clamp(Mathf.Pow(Load, 1f / 3f) * 2.2f, 0.55f, 1.15f);
+		float pulse = 1f + 0.06f * Mathf.Sin(_jiggleT * 5f);
+		_landRing.GlobalTransform = new Transform3D(
+			wall ? Basis.FromEuler(new Vector3(Mathf.Pi / 2f, 0, 0)).Scaled(Vector3.One * r * pulse) : Basis.FromScale(Vector3.One * r * pulse),
+			wall ? land : new Vector3(land.X, ground + 0.03f, land.Z));
 	}
 
 	/// <summary>Where the shovel really is: the working pose with no cosmetic wobble.</summary>
@@ -433,10 +600,16 @@ public partial class Shovel : Node3D
 		Vector3 pos = IdlePos.Lerp(ScrapePos, b);
 		Vector3 rot = IdleRot.Lerp(ScrapeRot, b);
 
-		// Toss: a quick upward flick that eases back down.
+		// Wind-up: the blade draws back low and across your body, away from where it'll go...
+		float w = _wind;
+		pos += new Vector3(-0.07f * _side, -0.03f, 0.22f) * w;
+		rot += new Vector3(Mathf.DegToRad(-10f), Mathf.DegToRad(24f * _side), Mathf.DegToRad(-8f * _side)) * w;
+
+		// ...then the throw: a flick up and out toward the target that eases back down.
 		float flick = Flick;
-		pos += new Vector3(-0.05f, 0.16f, -0.12f) * flick;
-		rot += new Vector3(Mathf.DegToRad(48f), Mathf.DegToRad(-6f), Mathf.DegToRad(8f)) * flick;
+		float s = _tossSide, pw = 0.6f + 0.4f * _tossPower;
+		pos += new Vector3(-0.05f + 0.14f * s, 0.16f * pw, -0.12f - 0.08f * _tossPower) * flick;
+		rot += new Vector3(Mathf.DegToRad(48f * pw), Mathf.DegToRad(-6f - 34f * s), Mathf.DegToRad(8f - 10f * s)) * flick;
 
 		// A full scoop sags a little; pulled back toward you if the blade would go into something.
 		pos.Y -= 0.04f * LoadFraction;
@@ -445,6 +618,18 @@ public partial class Shovel : Node3D
 		_body.Position = pos;
 		_body.Rotation = rot;
 		if (Player?.Camera == null || Field == null) return;
+
+		// Your wrists keep a working blade at a shallow, even angle to the ground whichever way
+		// you look, so its front edge skims along the surface and catches even thin scraps.
+		float tilt = Player.Pitch + rot.X + BladeAngle;                // blade angle in the world
+		float corr = Mathf.Clamp(WorkingTilt - tilt, Mathf.DegToRad(-30f), Mathf.DegToRad(30f)) * b * (1f - flick);
+		if (Mathf.Abs(corr) > 1e-4f)
+		{
+			Transform3D local = _body.Transform;
+			Vector3 hinge = (local * _bodyBlade.Transform).Origin;
+			var turn = new Basis(Vector3.Right, corr);
+			_body.Transform = new Transform3D(turn, hinge - turn * hinge) * local;
+		}
 
 		// Your hands keep a working blade steady on the ground while your head bobs as you walk.
 		Basis toLocal = Player.Camera.GlobalBasis.Inverse();
