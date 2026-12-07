@@ -33,6 +33,12 @@ public partial class SnowField : Node3D
 	bool[] _goal;
 	int[] _goalIdx;
 	bool[] _solid;   // grid points inside solid objects: no snow can be there
+	bool[] _nearWall;   // open grid points tight against a solid object or the house wall
+
+	/// <summary>The house's front wall runs along the back edge of the yard (z = MinZ) for |x| below this.</summary>
+	public const float HouseHalfWidth = 6.2f;
+	/// <summary>How close to a wall the blade's edge can scrape, even though the blade itself is stopped a little short.</summary>
+	public const float WallReach = 0.17f;
 
 	/// <summary>Ground footprint of a solid object: a circle (Radius &gt; 0) or an oriented box.</summary>
 	public struct Footprint
@@ -78,6 +84,7 @@ public partial class SnowField : Node3D
 		_loose = new float[_px * _pz];
 		_goal = new bool[_px * _pz];
 		_solid = new bool[_px * _pz];
+		_nearWall = new bool[_px * _pz];
 
 		var goalList = new System.Collections.Generic.List<int>();
 		for (int j = 0; j < _pz; j++)
@@ -116,6 +123,27 @@ public partial class SnowField : Node3D
 			for (int i = i0; i <= i1; i++)
 				if (f.Contains(new Vector2(MinX + i * Cell, MinZ + j * Cell)))
 					_solid[Idx(i, j)] = true;
+		}
+
+		// The strip of ground hugging a wall, post or trunk. The blade is held back from going
+		// into things (and the garage door trim stands proud of the wall), so its edge is allowed
+		// to reach a little further here: you can scrape right into the corner like with a real shovel.
+		System.Array.Clear(_nearWall);
+		int r = Mathf.CeilToInt(0.2f / Cell);
+		for (int j = 0; j < _pz; j++)
+		for (int i = 0; i < _px; i++)
+		{
+			int k = Idx(i, j);
+			if (_solid[k]) continue;
+			bool near = j <= r && Mathf.Abs(MinX + i * Cell) < HouseHalfWidth;
+			for (int dj = -r; dj <= r && !near; dj++)
+			for (int di = -r; di <= r && !near; di++)
+			{
+				int ii = i + di, jj = j + dj;
+				if (ii < 0 || jj < 0 || ii >= _px || jj >= _pz) continue;
+				near = _solid[Idx(ii, jj)];
+			}
+			_nearWall[k] = near;
 		}
 	}
 
@@ -249,7 +277,7 @@ public partial class SnowField : Node3D
 	{
 		scooped = pressed = 0f;
 		if (up.Y < 0.2f) return 0f;
-		float reach = halfWidth + Mathf.Max(Mathf.Abs(backMin), Mathf.Abs(backMax)) + Cell;
+		float reach = halfWidth + Mathf.Max(Mathf.Abs(backMin), Mathf.Abs(backMax)) + WallReach + Cell;
 		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
 		if (i0 > i1 || j0 > j1) return 0f;
 
@@ -263,9 +291,11 @@ public partial class SnowField : Node3D
 			float y = center.Y - (up.X * (x - center.X) + up.Z * (z - center.Z)) / up.Y;
 			var d = new Vector3(x, y, z) - center;
 			float a = d.Dot(across), bk = d.Dot(back);
-			if (Mathf.Abs(a) > halfWidth || bk < backMin || bk > backMax) continue;
-
+			if (Mathf.Abs(a) > halfWidth || bk < backMin - WallReach || bk > backMax) continue;
 			int k = Idx(i, j);
+			// Just ahead of the front edge only counts where it's tucked against a wall.
+			if (bk < backMin && !_nearWall[k]) continue;
+
 			float floor = Mathf.Max(0f, y - bite);
 			if (_h[k] <= floor) continue;
 			float cut = (_h[k] - floor) * CellArea;

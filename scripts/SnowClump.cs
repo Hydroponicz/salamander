@@ -59,7 +59,7 @@ public partial class SnowClump : Node3D
 		v *= 1f - 0.08f * dt;
 		p += v * dt;
 		// Hit the house: slide down and pile against the wall.
-		if (p.Z < SnowField.MinZ && Mathf.Abs(p.X) < 6.2f && p.Y < 5.6f)
+		if (p.Z < SnowField.MinZ && Mathf.Abs(p.X) < SnowField.HouseHalfWidth && p.Y < 5.6f)
 		{
 			p = new Vector3(p.X, p.Y, SnowField.MinZ + 0.15f);
 			return Flight.Landed;

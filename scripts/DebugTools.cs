@@ -96,6 +96,10 @@ public partial class DebugTools : Node
 		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
 		if (_backoff && _frame == 100) { Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftY, 1f); }
 		if (_backoff && _frame == 125) Axis(JoyAxis.LeftY, 0f);
+		if (_backoff && _frame == 135) { _player.Shovel.DebugLoad(0f); Axis(JoyAxis.LeftY, -1f); Axis(JoyAxis.TriggerRight, 1f); }
+		if (_backoff && _frame == 200) { Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftY, 1f); }
+		if (_backoff && _frame == 225) Axis(JoyAxis.LeftY, 0f);
+		if (_backoff && (_frame == 130 || _frame == 290)) GD.Print($"wall strip depth: {_field.DepthAt(new Vector3(_player.GlobalPosition.X, 0, -7f)):F3} {_field.DepthAt(new Vector3(_player.GlobalPosition.X, 0, -6.9f)):F3} {_field.DepthAt(new Vector3(_player.GlobalPosition.X, 0, -6.8f)):F3} {_field.DepthAt(new Vector3(_player.GlobalPosition.X, 0, -6.6f)):F3} load={_player.Shovel.LoadFraction:P0}");
 		if (_throw && _frame == 45) { Axis(JoyAxis.LeftY, -1f); Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftX, 1f); Press(JoyButton.RightShoulder, true); }
 		if (_throw && _frame == 85) { Press(JoyButton.RightShoulder, false); Axis(JoyAxis.LeftX, 0f); }
 		if (_throw && _frame % 10 == 0 && _frame >= 40) GD.Print($"throw frame {_frame}: load={_player.Shovel.LoadFraction:P0} x={_player.GlobalPosition.X:F3} z={_player.GlobalPosition.Z:F3}");
