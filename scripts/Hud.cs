@@ -17,17 +17,27 @@ public partial class Hud : CanvasLayer
 	Label _sub;
 	Label _goal;
 	bool _controller;
-	Button _resume;
+	Button _resume, _catalogButton;
+	Label _tips;
+	Tween _tipsTween;
+	Catalog _catalog;
+
+	/// <summary>True while the hardware catalog is open.</summary>
+	public bool CatalogOpen => _catalog.Visible;
+	/// <summary>The pause card's catalog button was pressed.</summary>
+	public event System.Action CatalogRequested;
+	/// <summary>The catalog was closed.</summary>
+	public event System.Action CatalogClosed;
 	HSlider _masterSlider, _effectsSlider, _musicSlider;
 
 	/// <summary>Raised when the player chooses to get back to shoveling.</summary>
 	public event System.Action ResumeRequested;
 
-	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to lower the shovel   ·   hold Right Mouse to throw   ·   M music   ·   Esc pause";
-	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to lower the shovel   ·   hold A / RB to throw   ·   Y music   ·   Start pause";
+	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to lower the shovel   ·   hold Right Mouse to throw   ·   C catalog   ·   M music   ·   Esc pause";
+	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to lower the shovel   ·   hold A / RB to throw   ·   X catalog   ·   Y music   ·   Start pause";
 
-	static readonly Color Ink = new(0.97f, 0.97f, 1f);
-	static readonly Color Accent = new(1f, 0.78f, 0.5f);
+	internal static readonly Color Ink = new(0.97f, 0.97f, 1f);
+	internal static readonly Color Accent = new(1f, 0.78f, 0.5f);
 
 	public override void _Ready()
 	{
@@ -59,6 +69,10 @@ public partial class Hud : CanvasLayer
 		_load.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
 		shovelRow.AddChild(_load);
 		col.AddChild(shovelRow);
+		_tips = MakeLabel("", 15, new Color(Accent, 0.95f));
+		col.AddChild(_tips);
+		Progress.Changed += UpdateTips;
+		UpdateTips();
 
 		// Controls hint, bottom centre.
 		_hint = MakeLabel(KeyboardHint, 16, new Color(Ink, 0.85f));
@@ -104,6 +118,11 @@ public partial class Hud : CanvasLayer
 		StyleButton(_resume);
 		_resume.Pressed += () => ResumeRequested?.Invoke();
 		pauseBox.AddChild(_resume);
+		_catalogButton = new Button { Text = "Hardware catalog", CustomMinimumSize = new Vector2(0, 44) };
+		StyleButton(_catalogButton);
+		_catalogButton.AddThemeFontSizeOverride("font_size", 19);
+		_catalogButton.Pressed += () => CatalogRequested?.Invoke();
+		pauseBox.AddChild(_catalogButton);
 
 		pauseBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 4) });
 		var soundTitle = MakeLabel("Sound", 20, Accent);
@@ -116,7 +135,7 @@ public partial class Hud : CanvasLayer
 		pauseBox.AddChild(_sub);
 
 		// Explicit focus chain so a controller's d-pad / stick walks the menu predictably.
-		Control[] order = { _resume, _masterSlider, _effectsSlider, _musicSlider };
+		Control[] order = { _resume, _catalogButton, _masterSlider, _effectsSlider, _musicSlider };
 		for (int i = 0; i < order.Length; i++)
 		{
 			var prev = order[(i + order.Length - 1) % order.Length];
@@ -127,6 +146,10 @@ public partial class Hud : CanvasLayer
 			order[i].FocusNext = order[i].GetPathTo(next);
 		}
 		root.AddChild(_pause);
+
+		_catalog = new Catalog { Visible = false };
+		_catalog.Closed += () => CatalogClosed?.Invoke();
+		root.AddChild(_catalog);
 
 		SetControllerMode(GameState.UsingController);
 
@@ -144,6 +167,37 @@ public partial class Hud : CanvasLayer
 	}
 
 	public void SetLoad(float fraction) => _load.Value = fraction * 100f;
+
+	public override void _ExitTree() => Progress.Changed -= UpdateTips;
+
+	void UpdateTips() => _tips.Text = $"Tips  ${Progress.Money}";
+
+	/// <summary>A little "+$n" flourish when the neighbours tip you.</summary>
+	public void ShowTip(int amount)
+	{
+		UpdateTips();
+		_tips.Text += $"   +${amount}";
+		_tipsTween?.Kill();
+		_tips.Scale = new Vector2(1.12f, 1.12f);
+		_tipsTween = CreateTween();
+		_tipsTween.TweenProperty(_tips, "scale", Vector2.One, 0.35).SetTrans(Tween.TransitionType.Back);
+		_tipsTween.TweenInterval(1.2);
+		_tipsTween.TweenCallback(Callable.From(UpdateTips));
+	}
+
+	public void ShowCatalog(bool open)
+	{
+		if (open)
+		{
+			_pause.Visible = false;
+			_catalog.Open();
+		}
+		else
+		{
+			_catalog.Visible = false;
+			GetViewport().GuiReleaseFocus();
+		}
+	}
 
 	public void SetPaused(bool paused)
 	{
@@ -210,7 +264,7 @@ public partial class Hud : CanvasLayer
 		return slider;
 	}
 
-	static void StyleButton(Button b)
+	internal static void StyleButton(Button b)
 	{
 		var normal = Rounded(new Color(1f, 0.78f, 0.5f, 0.9f), 14, 10);
 		var hover = Rounded(new Color(1f, 0.85f, 0.62f, 1f), 14, 10);
@@ -283,7 +337,7 @@ public partial class Hud : CanvasLayer
 		t.TweenProperty(_fade, "color:a", 0.0f, 1.6).SetTrans(Tween.TransitionType.Sine);
 	}
 
-	static Label MakeLabel(string text, int size, Color color) => new()
+	internal static Label MakeLabel(string text, int size, Color color) => new()
 	{
 		Text = text,
 		MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -310,7 +364,7 @@ public partial class Hud : CanvasLayer
 		return bar;
 	}
 
-	static StyleBoxFlat Rounded(Color c, int radius, int margin)
+	internal static StyleBoxFlat Rounded(Color c, int radius, int margin)
 	{
 		var s = new StyleBoxFlat { BgColor = c };
 		s.SetCornerRadiusAll(radius);

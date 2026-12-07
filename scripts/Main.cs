@@ -17,6 +17,7 @@ public partial class Main : Node3D
 	{
 		SetupInput();
 		Settings.Load();
+		Progress.Load();
 		SetupEnvironment();
 
 		_audio = new Ambience { Name = "Ambience" };
@@ -44,6 +45,11 @@ public partial class Main : Node3D
 		_hud = new Hud { Name = "Hud" };
 		AddChild(_hud);
 		_hud.ResumeRequested += Resume;
+		_hud.CatalogRequested += () => OpenCatalog(fromPause: true);
+		_hud.CatalogClosed += CloseCatalog;
+		Progress.Changed += OnProgressChanged;
+		_player.Shovel.Equip(Gear.Shovel(Progress.Equipped));
+		_paidPercent = Mathf.FloorToInt(_field.ClearedFraction * 100f);
 		_hud.SetPaused(true);
 		GameState.Playing = false;
 		Input.Singleton.JoyConnectionChanged += OnJoyConnectionChanged;
@@ -64,6 +70,7 @@ public partial class Main : Node3D
 		AddKeys("toss", Key.Space, Key.E);
 		AddKeys("toggle_music", Key.M);
 		AddKeys("new_snowfall", Key.N);
+		AddKeys("catalog", Key.C, Key.Tab);
 		AddKeys("pause", Key.Escape);
 		AddKeys("volume_up", Key.Equal, Key.KpAdd);
 		AddKeys("volume_down", Key.Minus, Key.KpSubtract);
@@ -84,6 +91,7 @@ public partial class Main : Node3D
 		AddButtons("toss", JoyButton.A, JoyButton.RightShoulder);
 		AddButtons("toggle_music", JoyButton.Y);
 		AddButtons("new_snowfall", JoyButton.Back);
+		AddButtons("catalog", JoyButton.X);
 		AddButtons("pause", JoyButton.Start);
 		AddButtons("volume_up", JoyButton.DpadUp);
 		AddButtons("volume_down", JoyButton.DpadDown);
@@ -246,6 +254,15 @@ public partial class Main : Node3D
 
 	public override void _UnhandledInput(InputEvent e)
 	{
+		if (_hud.CatalogOpen)
+		{
+			if (e.IsActionPressed("pause") || e.IsActionPressed("ui_cancel") || e.IsActionPressed("catalog"))
+			{
+				CloseCatalog();
+				GetViewport().SetInputAsHandled();
+			}
+			return;
+		}
 		if (!GameState.Playing)
 		{
 			// The pause card's button resumes too; these are the shortcuts (Esc / Start / B).
@@ -282,6 +299,52 @@ public partial class Main : Node3D
 		{
 			NewSnowfall();
 		}
+		else if (e.IsActionPressed("catalog"))
+		{
+			OpenCatalog(fromPause: false);
+			GetViewport().SetInputAsHandled();
+		}
+	}
+
+	bool _catalogFromPause;
+
+	public void OpenCatalogForDebug() => OpenCatalog(fromPause: false);
+
+	void OpenCatalog(bool fromPause)
+	{
+		_catalogFromPause = fromPause;
+		GameState.Playing = false;
+		Input.MouseMode = Input.MouseModeEnum.Visible;
+		Input.StopJoyVibration(GameState.ControllerDevice);
+		_hud.ShowCatalog(true);
+	}
+
+	void CloseCatalog()
+	{
+		_hud.ShowCatalog(false);
+		if (_catalogFromPause) Pause();
+		else Resume();
+	}
+
+	void OnProgressChanged()
+	{
+		var spec = Gear.Shovel(Progress.Equipped);
+		if (_player.Shovel.Spec != spec) _player.Shovel.Equip(spec);
+	}
+
+	// Tips: a dollar for every percent of the job cleared (counted once per snowfall), and a
+	// bonus from the neighbours when it's all done.
+	const int CompletionTip = 25;
+	int _paidPercent;
+
+	void PayTips()
+	{
+		int pct = Mathf.FloorToInt(_field.ClearedFraction * 100f);
+		if (pct <= _paidPercent) return;
+		int earned = pct - _paidPercent;
+		_paidPercent = pct;
+		Progress.Earn(earned);
+		_hud.ShowTip(earned);
 	}
 
 	void NewSnowfall()
@@ -291,6 +354,7 @@ public partial class Main : Node3D
 			_morning++;
 			_field.Generate((int)GD.Randi());
 			_complete = false;
+			_paidPercent = Mathf.FloorToInt(_field.ClearedFraction * 100f);
 			_hud.ShowMessage($"Morning {_morning}.  More snow overnight.", 3f);
 		});
 	}
@@ -303,11 +367,17 @@ public partial class Main : Node3D
 		_hud.SetProgress(_field.ClearedFraction);
 		_hud.SetLoad(_player.Shovel.LoadFraction);
 
+		PayTips();
 		if (!_complete && _field.ClearedFraction >= 0.97f)
 		{
 			_complete = true;
 			_audio.PlayFanfare();
-			_hud.ShowMessage("All clear.  Time for a hot cocoa.\nPress N for tomorrow's snowfall.", 0f);
+			Progress.Earn(CompletionTip);
+			_hud.ShowTip(CompletionTip);
+			string next = GameState.UsingController ? "Back / View" : "N";
+			string shop = GameState.UsingController ? "X" : "C";
+			_hud.ShowMessage($"All clear!  The neighbours tipped you ${CompletionTip}.\n"
+				+ $"Time for a hot cocoa.  {shop} for the catalog,  {next} for tomorrow's snowfall.", 0f);
 		}
 	}
 }

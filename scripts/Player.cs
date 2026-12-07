@@ -105,10 +105,10 @@ public partial class Player : CharacterBody3D
 
 		// Deep snow and a heavy shovel both slow you down a little.
 		float depth = Field?.DepthAt(GlobalPosition) ?? 0f;
-		float speed = WalkSpeed
-			* (1f - Mathf.Clamp(depth / 0.9f, 0f, 0.45f))
-			* (1f - 0.3f * Shovel.LoadFraction)
-			* (1f - 0.35f * Shovel.PushFraction);
+		float speed = WalkSpeed * Gear.WalkBonus
+			* (1f - Mathf.Clamp(depth / 0.9f, 0f, 0.45f) * Gear.DeepSnowDrag)
+			* (1f - Mathf.Min(0.5f, 0.3f * Shovel.Spec.Weight) * Shovel.LoadFraction)
+			* (1f - 0.35f * Gear.WaxGlide * Shovel.PushFraction);
 
 		Vector3 v = Velocity;
 		float k = 1f - Mathf.Exp(-(dir.LengthSquared() > 0.01f ? 9f : 12f) * dt);

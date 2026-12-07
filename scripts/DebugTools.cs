@@ -14,7 +14,7 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff;
+	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff, _catalog;
 	float _turn = 0.35f;
 	float _charge = -1f, _side;
 	int _frame;
@@ -24,6 +24,9 @@ public partial class DebugTools : Node
 		var args = OS.GetCmdlineUserArgs();
 		if (args.Length == 0) return;
 		var tools = new DebugTools { _player = player, _field = field, _hud = hud, Name = "DebugTools" };
+		// Test runs never touch the real save.
+		Progress.SavePath = "user://debug_save.cfg";
+		Progress.DebugReset(0);
 		foreach (var a in args)
 		{
 			if (a.StartsWith("--screenshot=")) tools._shot = a.Substring(13);
@@ -32,6 +35,14 @@ public partial class DebugTools : Node
 			else if (a == "--scraps") tools._scraps = true;
 			else if (a == "--throw") tools._throw = true;
 			else if (a == "--backoff") tools._backoff = true;
+			else if (a.StartsWith("--money=")) Progress.DebugReset(a.Substring(8).ToInt());
+			else if (a.StartsWith("--shovel="))
+			{
+				var spec = Gear.Shovel(a.Substring(9));
+				Progress.Earn(spec.Price);
+				Progress.BuyShovel(spec);
+			}
+			else if (a == "--catalog") tools._catalog = true;
 			else if (a == "--scrape") tools._scrape = true;
 			else if (a == "--toss") tools._toss = true;
 			else if (a == "--title") tools._title = true;
@@ -60,16 +71,17 @@ public partial class DebugTools : Node
 			if (!_pad) _hud.SetPaused(_title);
 			if (_scrape) _player.Shovel.ForceScrape = true;
 			if (_demo || _scraps) Demo();
+			if (_catalog) GetParent().Call("OpenCatalogForDebug");
 			if (_scraps) Scraps();
 			if (_charge >= 0f)
 			{
-				_player.Shovel.DebugLoad(Shovel.Capacity);
+				_player.Shovel.DebugLoad(_player.Shovel.Capacity);
 				_player.Shovel.ForceCharge = _charge;
 				_player.Shovel.ForceSide = _side;
 			}
 		}
 		if (_pad) SimulatePad();
-		if (_toss && _frame % 40 == 20) _player.Shovel.DebugToss(Shovel.Capacity);
+		if (_toss && _frame % 40 == 20) _player.Shovel.DebugToss(_player.Shovel.Capacity);
 		if (_shot != null && _frame == _shotFrame)
 		{
 			var img = GetViewport().GetTexture().GetImage();
@@ -135,7 +147,7 @@ public partial class DebugTools : Node
 			for (float z = 8.6f; z >= -2f; z -= 0.05f)
 			{
 				load += _field.Scrape(new Vector3(x, 0, z), fwd, 0.29f, 0.09f);
-				if (load >= Shovel.Capacity * 0.98f)
+				if (load >= 0.045f * 0.98f)
 				{
 					_field.Deposit(new Vector3(-6.2f + GD.Randf() * 0.8f, 0, z), load, 0.26f);
 					load = 0f;

@@ -17,6 +17,7 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 | Throw the load | Hold right mouse, Space or E, then let go | Hold A or RB, then let go |
 | Throw to the side | Hold A or D while winding up | Left stick left/right while winding up |
 | Music on/off | M | Y |
+| Hardware catalog | C or Tab | X |
 | New snowfall | N | Back / View |
 | Volume down / up | - / + | D-pad down / up |
 | Pause / sound settings | Esc | Start |
@@ -26,6 +27,28 @@ Any Xbox, PlayStation or Switch Pro controller that Godot recognises works; the 
 above use the Xbox layout. On-screen prompts switch automatically to whatever you last
 touched. Controllers rumble softly while you scrape and when you toss. The game pauses if the
 window loses focus or the controller disconnects.
+
+## Tips, shovels and upgrades
+
+The neighbours tip you $1 for every percent of the job you clear (counted once per snowfall)
+and $25 more when it's all done. Spend tips in the **hardware catalog** (C / X, or from the
+pause screen). Your tips, shovels and upgrades are saved to `user://save.cfg`.
+
+| Shovel | Price | What it's good at |
+| --- | --- | --- |
+| Trusty Plastic | starter | Light and forgiving all-rounder |
+| Wide Pusher | $60 | Very wide, pushes big piles; small scoop, short throws |
+| Deep Scoop | $90 | Carries nearly twice as much per throw |
+| Steel-Edged Classic | $140 | Scrapes cleaner, winds up fast, throws furthest |
+| Sleigh Shovel | $240 | Huge scoop and push for moving mountains; heavy, short throws |
+
+| Upgrade | Levels | Effect |
+| --- | --- | --- |
+| Work Gloves | $25 / $50 / $90 | Throws go 8% further and wind up 10% faster per level |
+| Blade Wax | $30 / $60 | Pushing slows you less and sheds less snow off the ends |
+| Winter Boots | $35 / $70 | Deep snow slows you less; you walk 6% quicker per level |
+
+You can switch between shovels you own at any time from the catalog.
 
 The pause screen has **Volume**, **Effects** and **Music** sliders. They are saved to
 `user://settings.cfg`, so they stay set between sessions.
@@ -84,6 +107,9 @@ scripts/Main.cs          Input map, lighting/environment, game loop
 scripts/SnowField.cs     Snow heightfield: scraping, depositing, settling, meshing, snow shader
 scripts/Player.cs        First-person controller, head bob, footsteps
 scripts/Shovel.cs        View-model shovel, scrape and toss logic
+scripts/Gear.cs          Shovel and upgrade catalog data
+scripts/Progress.cs      Tips, owned shovels and upgrades (saved)
+scripts/Catalog.cs       The hardware catalog screen
 scripts/SnowClump.cs     Thrown snow projectiles
 scripts/WorldBuilder.cs  House, neighbours, trees, fences, props
 scripts/Effects.cs       Snowfall, chimney smoke, powder puffs
@@ -97,14 +123,14 @@ scripts/DebugTools.cs    Command-line helpers for screenshots/testing
 
 ### Debug helpers
 
-Arguments after `--` are read by `DebugTools.cs`:
+Arguments after `--` are read by `DebugTools.cs` (test runs use a separate `user://debug_save.cfg`):
 
 ```bash
 godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --frames=200
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: push into the garage, step back, empty the scoop, scrape the door again, step back and print how much snow is left at the wall), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--money=<n>` (start with n tips), `--shovel=<id>` (buy and use pusher, deep, steel or sleigh), `--catalog` (open the catalog), `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: push into the garage, step back, empty the scoop, scrape the door again, step back and print how much snow is left at the wall), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 

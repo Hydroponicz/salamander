@@ -15,22 +15,24 @@ public partial class Shovel : Node3D
 	public SnowField Field;
 	public Ambience Audio;
 
-	public const float Capacity = 0.045f;   // m³ the scoop holds before it starts pushing a berm
-	public const float MaxPush = 0.22f;      // m³ of pushed snow before it spills off the sides
-	const float SpillPerMetre = 0.22f;       // fraction of the pushed pile shed per metre walked
+	/// <summary>The shovel in your hands (see <see cref="Gear"/>); change it with <see cref="Equip"/>.</summary>
+	public ShovelSpec Spec { get; private set; } = Gear.Shovel(Gear.Starter);
+	public float Capacity => Spec.Capacity;  // m³ the scoop holds before it starts pushing a berm
+	public float MaxPush => Spec.MaxPush;    // m³ of pushed snow before it spills off the sides
+	float SpillPerMetre => 0.22f * Gear.WaxGlide;   // fraction of the pushed pile shed per metre walked
 
 	const float ShaftLength = 1.15f;
 	const float ArmReach = 0.8f;             // how far your arms can lower the blade to meet the ground
 	static readonly float BladeAngle = Mathf.DegToRad(26f);   // blade plate relative to the shaft
 	static readonly float WorkingTilt = Mathf.DegToRad(-9f);  // front edge down, like pushing a real shovel
-	const float EdgeBite = 0.02f;            // the metal edge scrapes slightly below the blade's underside
+	float EdgeBite => Spec.EdgeBite;         // the edge scrapes slightly below the blade's underside
 
 	// Scoop geometry in blade space (underside of the plate).
-	const float ScoopHalfWidth = 0.25f;
+	float ScoopHalfWidth => Spec.HalfWidth;
 	const float ScoopBottomY = -0.032f;
 	const float ScoopBackZ = 0.02f;
-	const float ScoopFrontZ = -0.405f;
-	const float ScoopMidZ = (ScoopBackZ + ScoopFrontZ) / 2f;
+	float ScoopFrontZ => -(Spec.Length + 0.005f);
+	float ScoopMidZ => (ScoopBackZ + ScoopFrontZ) / 2f;
 
 	public float Load { get; private set; }
 	/// <summary>Snow being pushed ahead of the blade once it is full.</summary>
@@ -57,13 +59,15 @@ public partial class Shovel : Node3D
 	Node3D _pivot;
 	Node3D _blade;
 	MeshInstance3D _loadMesh;
+	Node3D _bladeParts;
+	StandardMaterial3D _shaftMat;
 	float _scrapeBlend;
 	float _tossT = 1f;
 
 	// Throwing: hold the toss button to wind up (longer = farther), steer to either side with
 	// the strafe keys / left stick, and let go to throw. While winding up with snow in the scoop,
 	// a faint dotted arc shows where it will land.
-	const float ChargeTime = 0.85f;          // seconds to a full wind-up
+	float ChargeTime => Spec.ChargeTime * Gear.ChargeBonus;   // seconds to a full wind-up
 	const float TapSpeed = 3.6f, FullSpeed = 8.6f;
 	const float SideAngle = 62f;             // degrees off straight ahead for a side throw
 	bool _charging;
@@ -84,8 +88,8 @@ public partial class Shovel : Node3D
 	// toward you until it's clear, and creeps forward again once there's room.
 	const float MaxRetract = 0.9f;
 	const float RetractStep = 0.035f;
-	static readonly BoxShape3D ScoopShape = new() { Size = new Vector3(0.52f, 0.12f, 0.44f) };
-	static readonly Transform3D ScoopLocal = new(Basis.Identity, new Vector3(0, 0.03f, -0.19f));
+	readonly BoxShape3D _scoopShape = new();
+	Transform3D _scoopLocal;
 	float _retract;
 	PhysicsShapeQueryParameters3D _query;
 
@@ -116,11 +120,9 @@ public partial class Shovel : Node3D
 		_bodyBlade = new Node3D { Position = new Vector3(0, 0, -ShaftLength), Rotation = new Vector3(BladeAngle, 0, 0) };
 		_body.AddChild(_bodyBlade);
 
-		var wood = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.42f, 0.24f), Roughness = 0.65f };
+		_shaftMat = new StandardMaterial3D { AlbedoColor = Spec.Shaft, Roughness = 0.65f };
+		var wood = _shaftMat;
 		var grip = new StandardMaterial3D { AlbedoColor = new Color(0.12f, 0.12f, 0.13f), Roughness = 0.5f };
-		var plastic = new StandardMaterial3D { AlbedoColor = new Color(0.78f, 0.2f, 0.17f), Roughness = 0.42f };
-		var metal = new StandardMaterial3D { AlbedoColor = new Color(0.72f, 0.74f, 0.78f), Metallic = 0.85f, Roughness = 0.3f };
-		var snow = new StandardMaterial3D { AlbedoColor = new Color(0.95f, 0.97f, 1f), Roughness = 0.9f };
 
 		// Shaft runs from the grip at the pivot down along -Z.
 		Part(_pivot, new CylinderMesh { TopRadius = 0.017f, BottomRadius = 0.017f, Height = ShaftLength, RadialSegments = 12 },
@@ -132,18 +134,7 @@ public partial class Shovel : Node3D
 
 		_blade = new Node3D { Position = new Vector3(0, 0, -ShaftLength), Rotation = new Vector3(Mathf.DegToRad(26f), 0, 0) };
 		_pivot.AddChild(_blade);
-		Part(_blade, new BoxMesh { Size = new Vector3(0.5f, 0.022f, 0.4f) }, plastic, new Vector3(0, -0.02f, -0.18f), Vector3.Zero);
-		Part(_blade, new BoxMesh { Size = new Vector3(0.5f, 0.15f, 0.022f) }, plastic, new Vector3(0, 0.05f, 0.01f), new Vector3(Mathf.DegToRad(-12f), 0, 0));
-		Part(_blade, new BoxMesh { Size = new Vector3(0.022f, 0.08f, 0.38f) }, plastic, new Vector3(-0.25f, 0.015f, -0.17f), Vector3.Zero);
-		Part(_blade, new BoxMesh { Size = new Vector3(0.022f, 0.08f, 0.38f) }, plastic, new Vector3(0.25f, 0.015f, -0.17f), Vector3.Zero);
-		Part(_blade, new BoxMesh { Size = new Vector3(0.5f, 0.012f, 0.035f) }, metal, new Vector3(0, -0.026f, -0.39f), Vector3.Zero);
-		Part(_blade, new CylinderMesh { TopRadius = 0.026f, BottomRadius = 0.03f, Height = 0.12f, RadialSegments = 12 },
-			plastic, new Vector3(0, 0.02f, 0.05f), new Vector3(Mathf.Pi / 2f, 0, 0));
-
-		// A low heap of snow sitting in the scoop.
-		_loadMesh = Part(_blade, new SphereMesh { Radius = 0.25f, Height = 0.25f, IsHemisphere = true, RadialSegments = 20, Rings = 6 },
-			SnowField.SnowMaterial, new Vector3(0, -0.012f, -0.19f), Vector3.Zero);
-		_loadMesh.Visible = false;
+		BuildBlade();
 
 		// Aiming preview: soft dots drifting along the arc and a ring where the snow will land.
 		_arcMat = new StandardMaterial3D
@@ -173,6 +164,50 @@ public partial class Shovel : Node3D
 		AddChild(_landRing);
 
 		Apply(0f);
+	}
+
+	/// <summary>Swap to a different shovel from the garage.</summary>
+	public void Equip(ShovelSpec spec)
+	{
+		if (spec == Spec) return;
+		LiftOff();
+		Spec = spec;
+		Load = Mathf.Min(Load, Capacity);
+		_lastFrame = null;
+		if (_blade != null) BuildBlade();
+	}
+
+	/// <summary>Build the blade's model (and its collision box) for the current shovel.</summary>
+	void BuildBlade()
+	{
+		_bladeParts?.QueueFree();
+		_bladeParts = new Node3D();
+		_blade.AddChild(_bladeParts);
+		_shaftMat.AlbedoColor = Spec.Shaft;
+
+		var body = Spec.SteelBlade
+			? new StandardMaterial3D { AlbedoColor = Spec.Blade, Metallic = 0.7f, Roughness = 0.35f }
+			: new StandardMaterial3D { AlbedoColor = Spec.Blade, Roughness = 0.42f };
+		var metal = new StandardMaterial3D { AlbedoColor = new Color(0.72f, 0.74f, 0.78f), Metallic = 0.85f, Roughness = 0.3f };
+		var socket = Spec.SteelBlade ? new StandardMaterial3D { AlbedoColor = new Color(0.2f, 0.2f, 0.22f), Roughness = 0.5f } : body;
+
+		float w = Spec.HalfWidth * 2f, l = Spec.Length, wall = Spec.WallHeight;
+		float side = wall * 0.53f;
+		Part(_bladeParts, new BoxMesh { Size = new Vector3(w, 0.022f, l) }, body, new Vector3(0, -0.02f, -(l / 2f - 0.02f)), Vector3.Zero);
+		Part(_bladeParts, new BoxMesh { Size = new Vector3(w, wall, 0.022f) }, body, new Vector3(0, wall / 3f, 0.01f), new Vector3(Mathf.DegToRad(-12f), 0, 0));
+		Part(_bladeParts, new BoxMesh { Size = new Vector3(0.022f, side, l - 0.02f) }, body, new Vector3(-Spec.HalfWidth, side * 0.19f, -(l / 2f - 0.03f)), Vector3.Zero);
+		Part(_bladeParts, new BoxMesh { Size = new Vector3(0.022f, side, l - 0.02f) }, body, new Vector3(Spec.HalfWidth, side * 0.19f, -(l / 2f - 0.03f)), Vector3.Zero);
+		Part(_bladeParts, new BoxMesh { Size = new Vector3(w, 0.012f, 0.035f) }, metal, new Vector3(0, -0.026f, -(l - 0.01f)), Vector3.Zero);
+		Part(_bladeParts, new CylinderMesh { TopRadius = 0.026f, BottomRadius = 0.03f, Height = 0.12f, RadialSegments = 12 },
+			socket, new Vector3(0, 0.02f, 0.05f), new Vector3(Mathf.Pi / 2f, 0, 0));
+
+		// A low heap of snow sitting in the scoop.
+		_loadMesh = Part(_bladeParts, new SphereMesh { Radius = 0.25f, Height = 0.25f, IsHemisphere = true, RadialSegments = 20, Rings = 6 },
+			SnowField.SnowMaterial, new Vector3(0, -0.012f, -(l / 2f - 0.01f)), Vector3.Zero);
+		_loadMesh.Visible = false;
+
+		_scoopShape.Size = new Vector3(w + 0.02f, 0.12f, l + 0.04f);
+		_scoopLocal = new Transform3D(Basis.Identity, new Vector3(0, 0.03f, -(l / 2f - 0.01f)));
 	}
 
 	static MeshInstance3D Part(Node3D parent, Mesh mesh, Material mat, Vector3 pos, Vector3 rot)
@@ -331,11 +366,11 @@ public partial class Shovel : Node3D
 	{
 		_query ??= new PhysicsShapeQueryParameters3D
 		{
-			Shape = ScoopShape,
+			Shape = _scoopShape,
 			CollisionMask = Layers.Props,
 			CollideWithAreas = false,
 		};
-		_query.Transform = blade * ScoopLocal;
+		_query.Transform = blade * _scoopLocal;
 		return GetWorld3D().DirectSpaceState.IntersectShape(_query, 1).Count > 0;
 	}
 
@@ -413,7 +448,7 @@ public partial class Shovel : Node3D
 	}
 
 	/// <summary>World height of the lowest corner of the scoop's underside.</summary>
-	static float LowestScoopPoint(Transform3D blade, out Vector3 point)
+	float LowestScoopPoint(Transform3D blade, out Vector3 point)
 	{
 		float low = float.MaxValue;
 		point = blade.Origin;
@@ -497,7 +532,8 @@ public partial class Shovel : Node3D
 	}
 
 	/// <summary>Throw speed for a wind-up amount: a tap flicks snow just aside, a full wind-up flings it.</summary>
-	static float ThrowSpeed(float charge) => Mathf.Lerp(TapSpeed, FullSpeed, Mathf.SmoothStep(0f, 1f, charge));
+	float ThrowSpeed(float charge) =>
+		Mathf.Lerp(TapSpeed, FullSpeed, Mathf.SmoothStep(0f, 1f, charge)) * Spec.Throw * Gear.ThrowBonus;
 
 	/// <summary>Starting point and velocity of the snow for a throw (the middle of the spread).</summary>
 	void ThrowStart(float charge, float side, out Vector3 start, out Vector3 vel)
@@ -567,7 +603,10 @@ public partial class Shovel : Node3D
 
 		_loadMesh.Visible = Load > 0.0005f;
 		float f = LoadFraction;
-		_loadMesh.Scale = new Vector3(0.8f + 0.15f * f, 0.12f + 0.38f * f, 0.62f + 0.14f * f);
+		_loadMesh.Scale = new Vector3(
+			(0.8f + 0.15f * f) * Spec.HalfWidth / 0.25f,
+			(0.12f + 0.38f * f) * Spec.WallHeight / 0.15f,
+			(0.62f + 0.14f * f) * Spec.Length / 0.4f);
 	}
 
 	/// <summary>Show where the snow in the scoop would land if you let go now.</summary>
