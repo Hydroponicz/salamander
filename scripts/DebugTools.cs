@@ -95,7 +95,7 @@ public partial class DebugTools : Node
 		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
 		if (_throw && _frame == 45) { Axis(JoyAxis.LeftY, 0f); Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftX, 1f); Press(JoyButton.RightShoulder, true); }
 		if (_throw && _frame == 85) { Press(JoyButton.RightShoulder, false); Axis(JoyAxis.LeftX, 0f); }
-		if (_throw && _frame % 10 == 0 && _frame >= 40) GD.Print($"throw frame {_frame}: load={_player.Shovel.LoadFraction:P0}");
+		if (_throw && _frame % 10 == 0 && _frame >= 40) GD.Print($"throw frame {_frame}: load={_player.Shovel.LoadFraction:P0} x={_player.GlobalPosition.X:F3}");
 		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release) Axis(JoyAxis.TriggerRight, 0f); }
 		if (_frame % 30 == 0)
 			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1} scooped={_player.Shovel.StatScooped * 1000f:F1}L shoved={_player.Shovel.StatShoved * 1000f:F1}L pressed={_player.Shovel.StatPressed * 1000f:F1}L");

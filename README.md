@@ -15,7 +15,7 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 | Look | Mouse | Right stick |
 | Lower the shovel | Hold left mouse | Hold RT (or LB) |
 | Throw the load | Hold right mouse, Space or E, then let go | Hold A or RB, then let go |
-| Throw to the side | Hold A or D while winding up | Left stick left/right while winding up |
+| Throw to the side | Hold A or D while winding up (you stay put) | Left stick left/right while winding up (you stay put) |
 | Music on/off | M | Y |
 | New snowfall | N | Back / View |
 | Volume down / up | - / + | D-pad down / up |

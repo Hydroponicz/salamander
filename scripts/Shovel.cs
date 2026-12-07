@@ -38,7 +38,9 @@ public partial class Shovel : Node3D
 	public float PushFraction => Mathf.Clamp(Push / MaxPush, 0f, 1f);
 	public float LoadFraction => Mathf.Clamp(Load / Capacity, 0f, 1f);
 	public bool Scraping { get; private set; }
-	public bool ForceScrape;   // used by the debug/screenshot tools
+	public bool ForceScrape;
+	/// <summary>True while the throw is being wound up (left/right then aims instead of walking).</summary>
+	public bool WindingUp => _charging;   // used by the debug/screenshot tools
 
 	// Poses relative to the camera. Idle carries the blade well clear of the ground; the working
 	// pose holds it low and out in front, where it meets the ground when you look down at it.

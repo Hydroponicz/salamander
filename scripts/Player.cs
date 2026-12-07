@@ -98,6 +98,8 @@ public partial class Player : CharacterBody3D
 		Vector2 input = InputEnabled
 			? Input.GetVector("move_left", "move_right", "move_forward", "move_back")
 			: Vector2.Zero;
+		// While winding up a throw, left/right picks the side to throw to instead of stepping.
+		if (Shovel.WindingUp || Input.IsActionJustPressed("toss")) input.X = 0f;
 		Vector3 dir = FlatRight * input.X - FlatForward * input.Y;
 		if (dir.LengthSquared() > 1f) dir = dir.Normalized();
 
