@@ -100,7 +100,8 @@ public partial class Player : CharacterBody3D
 		float depth = Field?.DepthAt(GlobalPosition) ?? 0f;
 		float speed = WalkSpeed
 			* (1f - Mathf.Clamp(depth / 0.9f, 0f, 0.45f))
-			* (1f - 0.3f * Shovel.LoadFraction);
+			* (1f - 0.3f * Shovel.LoadFraction)
+			* (1f - 0.35f * Shovel.PushFraction);
 
 		Vector3 v = Velocity;
 		float k = 1f - Mathf.Exp(-(dir.LengthSquared() > 0.01f ? 9f : 12f) * dt);

@@ -16,6 +16,7 @@ public partial class Main : Node3D
 	public override void _Ready()
 	{
 		SetupInput();
+		Settings.Load();
 		SetupEnvironment();
 
 		_audio = new Ambience { Name = "Ambience" };
@@ -41,6 +42,7 @@ public partial class Main : Node3D
 
 		_hud = new Hud { Name = "Hud" };
 		AddChild(_hud);
+		_hud.ResumeRequested += Resume;
 		_hud.SetPaused(true);
 		GameState.Playing = false;
 		Input.Singleton.JoyConnectionChanged += OnJoyConnectionChanged;
@@ -62,6 +64,8 @@ public partial class Main : Node3D
 		AddKeys("toggle_music", Key.M);
 		AddKeys("new_snowfall", Key.N);
 		AddKeys("pause", Key.Escape);
+		AddKeys("volume_up", Key.Equal, Key.KpAdd);
+		AddKeys("volume_down", Key.Minus, Key.KpSubtract);
 		AddMouse("scrape", MouseButton.Left);
 		AddMouse("toss", MouseButton.Right);
 
@@ -80,6 +84,20 @@ public partial class Main : Node3D
 		AddButtons("toggle_music", JoyButton.Y);
 		AddButtons("new_snowfall", JoyButton.Back);
 		AddButtons("pause", JoyButton.Start);
+		AddButtons("volume_up", JoyButton.DpadUp);
+		AddButtons("volume_down", JoyButton.DpadDown);
+
+		// Make sure menus can be driven with a controller too.
+		EnsurePad("ui_accept", new InputEventJoypadButton { ButtonIndex = JoyButton.A, Device = AllDevices });
+		EnsurePad("ui_cancel", new InputEventJoypadButton { ButtonIndex = JoyButton.B, Device = AllDevices });
+		EnsurePad("ui_up", new InputEventJoypadButton { ButtonIndex = JoyButton.DpadUp, Device = AllDevices });
+		EnsurePad("ui_down", new InputEventJoypadButton { ButtonIndex = JoyButton.DpadDown, Device = AllDevices });
+		EnsurePad("ui_left", new InputEventJoypadButton { ButtonIndex = JoyButton.DpadLeft, Device = AllDevices });
+		EnsurePad("ui_right", new InputEventJoypadButton { ButtonIndex = JoyButton.DpadRight, Device = AllDevices });
+		EnsurePad("ui_up", new InputEventJoypadMotion { Axis = JoyAxis.LeftY, AxisValue = -1f, Device = AllDevices });
+		EnsurePad("ui_down", new InputEventJoypadMotion { Axis = JoyAxis.LeftY, AxisValue = 1f, Device = AllDevices });
+		EnsurePad("ui_left", new InputEventJoypadMotion { Axis = JoyAxis.LeftX, AxisValue = -1f, Device = AllDevices });
+		EnsurePad("ui_right", new InputEventJoypadMotion { Axis = JoyAxis.LeftX, AxisValue = 1f, Device = AllDevices });
 
 		foreach (var a in new[] { "move_left", "move_right", "move_forward", "move_back" })
 			InputMap.ActionSetDeadzone(a, 0.2f);
@@ -91,6 +109,15 @@ public partial class Main : Node3D
 	static void Ensure(string action)
 	{
 		if (!InputMap.HasAction(action)) InputMap.AddAction(action);
+	}
+
+	/// <summary>Add a gamepad event to a built-in action unless it already responds to it.</summary>
+	static void EnsurePad(string action, InputEvent ev)
+	{
+		Ensure(action);
+		var probe = (InputEvent)ev.Duplicate();
+		if (probe is InputEventJoypadButton b) b.Pressed = true;
+		if (!InputMap.EventIsAction(probe, action)) InputMap.ActionAddEvent(action, ev);
 	}
 
 	static void AddKeys(string action, params Key[] keys)
@@ -193,6 +220,7 @@ public partial class Main : Node3D
 		GameState.Playing = true;
 		Input.MouseMode = Input.MouseModeEnum.Captured;
 		_hud.SetPaused(false);
+		_hud.SetResumeLabel("Back outside");
 		_hud.FadeHint();
 		_player.Shovel.Hold(0.3f); // don't toss with the button that just un-paused
 	}
@@ -219,14 +247,23 @@ public partial class Main : Node3D
 	{
 		if (!GameState.Playing)
 		{
-			bool click = e is InputEventMouseButton { Pressed: true };
-			bool padGo = e is InputEventJoypadButton { Pressed: true } jb
-				&& (jb.ButtonIndex == JoyButton.A || jb.ButtonIndex == JoyButton.Start);
-			if (click || padGo)
+			// The pause card's button resumes too; these are the shortcuts (Esc / Start / B).
+			if (e.IsActionPressed("pause") || e.IsActionPressed("ui_cancel"))
 			{
 				Resume();
 				GetViewport().SetInputAsHandled();
 			}
+			return;
+		}
+
+		if (e.IsActionPressed("volume_up", true) || e.IsActionPressed("volume_down", true))
+		{
+			float step = e.IsActionPressed("volume_up", true) ? 0.1f : -0.1f;
+			Settings.Master = Mathf.Clamp(Mathf.Snapped(Settings.Master + step, 0.05f), 0f, 1f);
+			Settings.Apply();
+			Settings.Save();
+			_hud.ShowMessage($"Volume {Mathf.RoundToInt(Settings.Master * 100f)}%", 0.8f);
+			GetViewport().SetInputAsHandled();
 			return;
 		}
 

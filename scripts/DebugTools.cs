@@ -14,7 +14,7 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title, _pad;
+	bool _demo, _scrape, _toss, _title, _pad, _release;
 	int _frame;
 
 	public static void Attach(Node parent, Player player, SnowField field, Hud hud)
@@ -31,6 +31,7 @@ public partial class DebugTools : Node
 			else if (a == "--toss") tools._toss = true;
 			else if (a == "--title") tools._title = true;
 			else if (a == "--pad") tools._pad = true;
+			else if (a == "--release") tools._release = true;
 			else if (a.StartsWith("--pose="))
 			{
 				var v = a.Substring(7).Split(',');
@@ -48,7 +49,7 @@ public partial class DebugTools : Node
 		_frame++;
 		if (_frame == 3)
 		{
-			_hud.SetPaused(_title);
+			if (!_pad) _hud.SetPaused(_title);
 			if (_scrape) _player.Shovel.ForceScrape = true;
 			if (_demo) Demo();
 		}
@@ -78,7 +79,7 @@ public partial class DebugTools : Node
 			Axis(JoyAxis.RightX, 0.35f);
 		}
 		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
-		if (_shot != null && _frame == _shotFrame - 10) Axis(JoyAxis.LeftY, 0f);
+		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release) Axis(JoyAxis.TriggerRight, 0f); }
 		if (_frame % 30 == 0)
 			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1}");
 	}
@@ -98,7 +99,7 @@ public partial class DebugTools : Node
 			float load = 0f;
 			for (float z = 8.6f; z >= -2f; z -= 0.05f)
 			{
-				load += _field.Scrape(new Vector3(x, 0, z), fwd, 0.29f, 0.09f, Shovel.Capacity - load, out _);
+				load += _field.Scrape(new Vector3(x, 0, z), fwd, 0.29f, 0.09f);
 				if (load >= Shovel.Capacity * 0.98f)
 				{
 					_field.Deposit(new Vector3(-6.2f + GD.Randf() * 0.8f, 0, z), load, 0.26f);
@@ -107,6 +108,6 @@ public partial class DebugTools : Node
 			}
 		}
 		for (float z = 5.9f; z >= 0f; z -= 0.05f)
-			_field.Scrape(new Vector3(3f, 0, z), fwd, 0.29f, 0.09f, 1f, out _);
+			_field.Scrape(new Vector3(3f, 0, z), fwd, 0.29f, 0.09f);
 	}
 }

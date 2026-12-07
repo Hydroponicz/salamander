@@ -18,7 +18,13 @@ public partial class Shovel : Node3D
 	const float BladeHalfDepth = 0.09f;
 	const float MinReach = 0.75f, MaxReach = 2.1f;
 
+	public const float MaxPush = 0.3f;       // m³ of pushed snow before it spills off the sides
+	const float SpillPerMetre = 0.22f;       // fraction of the pushed pile shed per metre walked
+
 	public float Load { get; private set; }
+	/// <summary>Snow being pushed ahead of the blade once it is full.</summary>
+	public float Push { get; private set; }
+	public float PushFraction => Mathf.Clamp(Push / MaxPush, 0f, 1f);
 	public float LoadFraction => Mathf.Clamp(Load / Capacity, 0f, 1f);
 	public bool Scraping { get; private set; }
 	public bool ForceScrape;   // used by the debug/screenshot tools
@@ -39,6 +45,16 @@ public partial class Shovel : Node3D
 	Vector2 _sway;
 	float _jiggleT;
 	float _rumbleTimer;
+
+	// Pushed pile: drawn as one smooth mound that rides ahead of the blade, and only written
+	// into the snow field when you stop pushing, so it never jitters cell by cell.
+	MeshInstance3D _mound;
+	float _pushShown;
+	Vector3 _moundPos;
+	float _moundLift;
+	Vector3 _scrapeCenter;
+	bool _scrapeCenterValid;
+	Vector3 _tipInScrapePose;
 	readonly RandomNumberGenerator _rng = new();
 
 	public override void _Ready()
@@ -78,6 +94,18 @@ public partial class Shovel : Node3D
 			snow, new Vector3(0, -0.01f, -0.2f), Vector3.Zero);
 		_loadMesh.Visible = false;
 
+		// Where the blade tip sits, relative to the camera, in the steady scraping pose.
+		_tipInScrapePose = (new Transform3D(Basis.FromEuler(ScrapeRot), ScrapePos) * _blade.Transform * _bladeTip.Transform).Origin;
+
+		_mound = new MeshInstance3D
+		{
+			TopLevel = true,
+			Mesh = new SphereMesh { Radius = 0.5f, Height = 1f, RadialSegments = 24, Rings = 12 },
+			MaterialOverride = SnowField.SnowMaterial,
+			Visible = false,
+		};
+		AddChild(_mound);
+
 		Apply(0f);
 	}
 
@@ -114,11 +142,43 @@ public partial class Shovel : Node3D
 		if (want && _scrapeBlend > 0.6f)
 		{
 			Vector3 fwd = Player.FlatForward;
-			Vector3 center = BladeGroundPoint();
-			Load += Field.Scrape(center, fwd, BladeHalfWidth, BladeHalfDepth, Capacity - Load, out float moved);
+			Vector3 right = Player.FlatRight;
+			Vector3 aim = BladeGroundPoint();
+			Vector3 prev = _scrapeCenter;
+			_scrapeCenter = _scrapeCenterValid ? _scrapeCenter.Lerp(aim, 1f - Mathf.Exp(-18f * dt)) : aim;
+			float travel = _scrapeCenterValid ? prev.DistanceTo(_scrapeCenter) : 0f;
+			_scrapeCenterValid = true;
+			Vector3 center = _scrapeCenter;
+
+			// Fill the blade first; anything more gets pushed along in front of it.
+			float moved = Field.Scrape(center, fwd, BladeHalfWidth, BladeHalfDepth);
+			float onBlade = Mathf.Min(moved, Mathf.Max(0f, Capacity - Load));
+			Load += onBlade;
+			Push += moved - onBlade;
+
+			// A pushed pile sheds snow off both ends of the blade as you walk, leaving soft ridges.
+			if (Push > 0.002f)
+			{
+				float spill = Push * Mathf.Min(1f, SpillPerMetre * travel) + Mathf.Max(0f, Push - MaxPush);
+				if (spill > 1e-5f)
+				{
+					Push -= spill;
+					float side = BladeHalfWidth + 0.27f;
+					Field.Deposit(center + right * side + fwd * 0.05f, spill * 0.5f, 0.13f);
+					Field.Deposit(center - right * side + fwd * 0.05f, spill * 0.5f, 0.13f);
+				}
+			}
+
 			float speed = new Vector2(Player.Velocity.X, Player.Velocity.Z).Length();
-			target = Mathf.Clamp(moved / dt / 0.025f, 0f, 1f) * 0.85f + Mathf.Clamp(speed / 2.5f, 0f, 1f) * 0.25f;
+			target = Mathf.Clamp(moved / dt / 0.025f, 0f, 1f) * 0.75f
+				+ Mathf.Clamp(speed / 2.5f, 0f, 1f) * (0.2f + 0.3f * PushFraction);
 		}
+		else
+		{
+			_scrapeCenterValid = false;
+			DropPush();
+		}
+		UpdateMound(dt);
 		_intensity = Mathf.Lerp(_intensity, target, 1f - Mathf.Exp(-14f * dt));
 		Audio?.SetScrape(_intensity);
 
@@ -138,11 +198,15 @@ public partial class Shovel : Node3D
 	/// Where the blade appears to touch the ground: project the on-screen blade from the camera onto
 	/// the ground, so you scrape exactly what you see the shovel over.
 	/// </summary>
+	/// <remarks>
+	/// Uses the steady scraping pose rather than the animated shovel, so head bob, sway and
+	/// the scraping rumble don't make the blade wander over the ground.
+	/// </remarks>
 	Vector3 BladeGroundPoint()
 	{
 		Vector3 feet = Player.GlobalPosition;
 		Vector3 cam = Player.Camera.GlobalPosition;
-		Vector3 d = _bladeTip.GlobalPosition - cam;
+		Vector3 d = Player.Camera.GlobalTransform * _tipInScrapePose - cam;
 		Vector3 offset;
 		if (d.Y < -0.05f)
 		{
@@ -155,6 +219,43 @@ public partial class Shovel : Node3D
 		if (len < 0.001f) offset = Player.FlatForward * MinReach;
 		else offset *= Mathf.Clamp(len, MinReach, MaxReach) / len;
 		return feet + offset;
+	}
+
+	/// <summary>Size of the pushed mound for a given volume: half-ellipsoid semi-axes (side, up, forward).</summary>
+	static Vector3 MoundRadii(float volume)
+	{
+		float side = Mathf.Clamp(0.3f + Mathf.Pow(volume, 1f / 3f) * 0.45f, 0.3f, 0.62f);
+		float forward = Mathf.Sqrt(volume / (2f / 3f * Mathf.Pi * side * 0.65f));
+		return new Vector3(side, forward * 0.65f, forward);
+	}
+
+	void UpdateMound(float dt)
+	{
+		_pushShown = Mathf.Lerp(_pushShown, Push, 1f - Mathf.Exp(-12f * dt));
+		bool show = _pushShown > 0.002f && _scrapeCenterValid;
+		_mound.Visible = show;
+		if (!show) return;
+
+		Vector3 fwd = Player.FlatForward;
+		Vector3 r = MoundRadii(_pushShown);
+		_moundPos = _scrapeCenter + fwd * (BladeHalfDepth + r.Z * 0.7f);
+		// Ride up over the untouched snow ahead rather than sinking into it.
+		float ahead = Field.DepthAt(_moundPos + fwd * r.Z * 0.5f);
+		_moundLift = Mathf.Lerp(_moundLift, ahead * 0.55f, 1f - Mathf.Exp(-10f * dt));
+		_mound.GlobalTransform = new Transform3D(
+			new Basis(Vector3.Up, Mathf.Atan2(fwd.X, fwd.Z)) * Basis.FromScale(r * 2f),
+			new Vector3(_moundPos.X, _moundLift - 0.02f, _moundPos.Z));
+	}
+
+	/// <summary>Leave the pushed pile where it is, as real snow in the field.</summary>
+	void DropPush()
+	{
+		if (Push <= 1e-4f) { Push = 0f; _pushShown = 0f; _mound.Visible = false; return; }
+		Vector3 r = MoundRadii(Push);
+		Field.Deposit(_moundPos, Push, Mathf.Max(0.18f, (r.X + r.Z) * 0.45f));
+		Push = 0f;
+		_pushShown = 0f;
+		_mound.Visible = false;
 	}
 
 	/// <summary>Ignore toss presses for a moment (e.g. the button that just un-paused).</summary>

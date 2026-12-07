@@ -150,16 +150,15 @@ public partial class SnowField : Node3D
 	// ---------------------------------------------------------------- editing
 
 	/// <summary>
-	/// Scrape the snow under an oriented blade rectangle. Up to <paramref name="space"/> m³ goes
-	/// onto the shovel; anything beyond that is pushed into a berm just ahead of the blade.
-	/// Returns the volume that went onto the shovel. <paramref name="moved"/> is everything scraped.
+	/// Remove all snow under an oriented blade rectangle and return its volume in m³.
+	/// The shovel decides where that snow goes (onto the blade, or into the pile it pushes).
 	/// </summary>
-	public float Scrape(Vector3 center, Vector3 forward, float halfWidth, float halfDepth, float space, out float moved)
+	public float Scrape(Vector3 center, Vector3 forward, float halfWidth, float halfDepth)
 	{
 		forward.Y = 0;
 		forward = forward.Normalized();
 		var right = new Vector3(-forward.Z, 0, forward.X);
-		moved = 0f;
+		float moved = 0f;
 
 		float reach = halfWidth + halfDepth + Cell;
 		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
@@ -176,37 +175,8 @@ public partial class SnowField : Node3D
 			_h[k] = 0f;
 			_loose[k] = 0f;
 		}
-		if (moved <= 0f) return 0f;
-		MarkDirty(i0, i1, j0, j1);
-
-		float toShovel = Mathf.Min(moved, Mathf.Max(space, 0f));
-		float overflow = moved - toShovel;
-		if (overflow > 1e-6f)
-			DepositStrip(center + forward * (halfDepth + 0.09f), forward, right, halfWidth, 0.07f, overflow);
-		return toShovel;
-	}
-
-	void DepositStrip(Vector3 center, Vector3 forward, Vector3 right, float halfWidth, float halfDepth, float volume)
-	{
-		GridBounds(center, halfWidth + halfDepth + Cell, out int i0, out int i1, out int j0, out int j1);
-		int count = 0;
-		for (int pass = 0; pass < 2; pass++)
-		{
-			float each = pass == 1 ? volume / count / CellArea : 0f;
-			for (int j = j0; j <= j1; j++)
-			for (int i = i0; i <= i1; i++)
-			{
-				var d = new Vector3(MinX + i * Cell - center.X, 0, MinZ + j * Cell - center.Z);
-				if (Mathf.Abs(d.Dot(forward)) > halfDepth || Mathf.Abs(d.Dot(right)) > halfWidth) continue;
-				if (pass == 0) { count++; continue; }
-				int k = Idx(i, j);
-				_h[k] += each;
-				_loose[k] += each;
-			}
-			if (count == 0) return; // pushed off the edge of the yard
-		}
-		MarkDirty(i0, i1, j0, j1);
-		WakeRelax(i0, i1, j0, j1);
+		if (moved > 0f) MarkDirty(i0, i1, j0, j1);
+		return moved;
 	}
 
 	/// <summary>Drop a clump of snow, spread in a soft mound.</summary>

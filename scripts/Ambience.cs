@@ -39,11 +39,12 @@ public partial class Ambience : Node
 	};
 
 	Vector2[] _buffer = new Vector2[0];
+	float _fxGain = -1f, _musicGain = -1f;
 
 	public override void _Ready()
 	{
 		var gen = new AudioStreamGenerator { MixRate = Rate, BufferLength = 0.12f };
-		var player = new AudioStreamPlayer { Stream = gen, VolumeDb = -3f };
+		var player = new AudioStreamPlayer { Stream = gen, VolumeDb = -8f };
 		AddChild(player);
 		player.Play();
 		_playback = player.GetStreamPlayback() as AudioStreamGeneratorPlayback;
@@ -89,6 +90,10 @@ public partial class Ambience : Node
 		if (_buffer.Length != frames) _buffer = new Vector2[frames];
 
 		const float dt = 1f / Rate;
+		// Sliders are squared for a perceptual feel; glide toward them to avoid clicks.
+		float fxTarget = Settings.Effects * Settings.Effects;
+		float musicTarget = Settings.Music * Settings.Music;
+		if (_fxGain < 0f) { _fxGain = fxTarget; _musicGain = musicTarget; }
 		float crunchDecay = Mathf.Exp(-dt / 0.06f);
 		float thumpDecay = Mathf.Exp(-dt / 0.12f);
 		float voiceDecay = Mathf.Exp(-dt / 1.3f);
@@ -145,7 +150,9 @@ public partial class Ambience : Node
 				whoosh = _whooshLp * e * _whooshAmp * 0.25f;
 			}
 
-			float mono = wind + scrape + crunch + thump + whoosh;
+			_fxGain += (fxTarget - _fxGain) * 0.001f;
+			_musicGain += (musicTarget - _musicGain) * 0.001f;
+			float mono = (wind + scrape + crunch + thump + whoosh) * _fxGain;
 			float l = mono, r = mono;
 
 			// Music box voices.
@@ -155,7 +162,7 @@ public partial class Ambience : Node
 				voice.Phase += Mathf.Tau * voice.Freq * dt;
 				if (voice.Phase > Mathf.Tau * 64f) voice.Phase -= Mathf.Tau * 64f;
 				float s = Mathf.Sin(voice.Phase) + 0.22f * Mathf.Sin(voice.Phase * 2f) + 0.08f * Mathf.Sin(voice.Phase * 4.01f);
-				s *= voice.Amp;
+				s *= voice.Amp * _musicGain;
 				l += s * (1f - voice.Pan);
 				r += s * voice.Pan;
 				voice.Amp *= voiceDecay;

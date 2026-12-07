@@ -17,20 +17,25 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 | Toss the load | Right mouse, Space or E | A or RB |
 | Music on/off | M | Y |
 | New snowfall | N | Back / View |
-| Pause | Esc | Start |
-| Start / resume | Click | A or Start |
+| Volume down / up | - / + | D-pad down / up |
+| Pause / sound settings | Esc | Start |
+| Resume | Esc or the button | A on the button, B or Start |
 
 Any Xbox, PlayStation or Switch Pro controller that Godot recognises works; the button names
 above use the Xbox layout. On-screen prompts switch automatically to whatever you last
 touched. Controllers rumble softly while you scrape and when you toss. The game pauses if the
 window loses focus or the controller disconnects.
 
+The pause screen has **Volume**, **Effects** and **Music** sliders. They are saved to
+`user://settings.cfg`, so they stay set between sessions.
+
 ## How it plays
 
 - **Deformable snow.** The yard is a 10 cm heightfield of snow, rendered as chunked meshes
   that rebuild only where you dig. Cut edges stay crisp.
 - **Scrape and push.** Hold the mouse to lower the blade and walk. The shovel fills up first.
-  After that it pushes a berm of snow ahead of you, which slumps to the sides as you go.
+  After that, the extra snow rides ahead of the blade as a growing mound and sheds soft ridges
+  off both sides as you walk. Let go and the mound stays where it is.
 - **Toss.** Thrown snow flies in an arc and lands as a soft mound. Loose snow settles to a
   natural angle of repose.
 - **A heavy shovel feels heavy.** Deep drifts and a full blade slow you down a little.
@@ -63,6 +68,7 @@ scripts/WorldBuilder.cs  House, neighbours, trees, fences, props
 scripts/Effects.cs       Snowfall, chimney smoke, powder puffs
 scripts/Ambience.cs      Procedural audio
 scripts/Hud.cs           Minimal UI (prompts adapt to keyboard or controller)
+scripts/Settings.cs      Saved volume settings
 scripts/GameState.cs     Playing/paused state and the active input device
 scripts/DebugTools.cs    Command-line helpers for screenshots/testing
 ```
@@ -76,7 +82,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--pad` (simulated gamepad input), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--pad` (simulated gamepad input), `--release` (let go of RT at the end), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 
