@@ -147,7 +147,51 @@ public partial class SnowField : Node3D
 		return street ? 0f : 0.24f;
 	}
 
+	/// <summary>Height of the solid ground (lawn, pavement or the packed snow beyond the yard).</summary>
+	public float GroundHeight(Vector3 p) => Contains(p) ? 0.012f : SurfaceHeight(p);
+
 	// ---------------------------------------------------------------- editing
+
+	/// <summary>
+	/// Cut away all snow above the underside of a (possibly tilted) blade. The blade is a
+	/// rectangle on the plane through <paramref name="center"/> with normal <paramref name="up"/>,
+	/// spanning ±<paramref name="halfWidth"/> along <paramref name="across"/> and
+	/// [<paramref name="backMin"/>, <paramref name="backMax"/>] along <paramref name="back"/>.
+	/// Snow is cut down to <paramref name="bite"/> below the blade (never below the ground).
+	/// Returns the volume removed in m³.
+	/// </summary>
+	public float CutUnderBlade(Vector3 center, Vector3 up, Vector3 across, Vector3 back,
+		float halfWidth, float backMin, float backMax, float bite)
+	{
+		if (up.Y < 0.2f) return 0f;
+		float reach = halfWidth + Mathf.Max(Mathf.Abs(backMin), Mathf.Abs(backMax)) + Cell;
+		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
+		if (i0 > i1 || j0 > j1) return 0f;
+
+		float moved = 0f;
+		int ci0 = int.MaxValue, ci1 = -1, cj0 = int.MaxValue, cj1 = -1;
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			float x = MinX + i * Cell, z = MinZ + j * Cell;
+			// Height of the blade's underside directly above this grid point.
+			float y = center.Y - (up.X * (x - center.X) + up.Z * (z - center.Z)) / up.Y;
+			var d = new Vector3(x, y, z) - center;
+			float a = d.Dot(across), bk = d.Dot(back);
+			if (Mathf.Abs(a) > halfWidth || bk < backMin || bk > backMax) continue;
+
+			int k = Idx(i, j);
+			float floor = Mathf.Max(0f, y - bite);
+			if (_h[k] <= floor) continue;
+			moved += (_h[k] - floor) * CellArea;
+			_h[k] = floor;
+			_loose[k] = Mathf.Min(_loose[k], floor);
+			ci0 = Mathf.Min(ci0, i); ci1 = Mathf.Max(ci1, i);
+			cj0 = Mathf.Min(cj0, j); cj1 = Mathf.Max(cj1, j);
+		}
+		if (moved > 0f) MarkDirty(ci0, ci1, cj0, cj1);
+		return moved;
+	}
 
 	/// <summary>
 	/// Remove all snow under an oriented blade rectangle and return its volume in m³.

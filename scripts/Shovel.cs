@@ -3,9 +3,11 @@ using Godot;
 namespace SnowDay;
 
 /// <summary>
-/// The first-person shovel: hold to lower the blade and scrape, release a toss to fling the load.
-/// Lives under the camera as a view model; the actual scraping happens on the ground in front of
-/// the player.
+/// The first-person shovel. It is a life-size model held in front of the camera, and the snow
+/// only reacts where that model actually is: every physics tick the underside of the scoop is
+/// tested against the snow, and only snow above the blade is cut away. Hold the button to lower
+/// the shovel into a working pose (your arms reach down a little to set it on the ground); look
+/// up, let go or toss, and the blade lifts clear.
 /// </summary>
 public partial class Shovel : Node3D
 {
@@ -13,13 +15,20 @@ public partial class Shovel : Node3D
 	public SnowField Field;
 	public Ambience Audio;
 
-	public const float Capacity = 0.045f;   // m³ the blade holds before it starts pushing a berm
-	const float BladeHalfWidth = 0.29f;
-	const float BladeHalfDepth = 0.09f;
-	const float MinReach = 0.75f, MaxReach = 2.1f;
-
+	public const float Capacity = 0.045f;   // m³ the scoop holds before it starts pushing a berm
 	public const float MaxPush = 0.22f;      // m³ of pushed snow before it spills off the sides
 	const float SpillPerMetre = 0.22f;       // fraction of the pushed pile shed per metre walked
+
+	const float ShaftLength = 1.15f;
+	const float ArmReach = 0.15f;            // how far your arms can lower the blade to meet the ground
+	const float EdgeBite = 0.02f;            // the metal edge scrapes slightly below the blade's underside
+
+	// Scoop geometry in blade space (underside of the plate).
+	const float ScoopHalfWidth = 0.25f;
+	const float ScoopBottomY = -0.032f;
+	const float ScoopBackZ = 0.02f;
+	const float ScoopFrontZ = -0.405f;
+	const float ScoopMidZ = (ScoopBackZ + ScoopFrontZ) / 2f;
 
 	public float Load { get; private set; }
 	/// <summary>Snow being pushed ahead of the blade once it is full.</summary>
@@ -29,14 +38,15 @@ public partial class Shovel : Node3D
 	public bool Scraping { get; private set; }
 	public bool ForceScrape;   // used by the debug/screenshot tools
 
-	static readonly Vector3 IdlePos = new(0.33f, -0.30f, -0.30f);
-	static readonly Vector3 IdleRot = new(Mathf.DegToRad(-17f), Mathf.DegToRad(9f), Mathf.DegToRad(-5f));
-	static readonly Vector3 ScrapePos = new(0.16f, -0.36f, -0.36f);
-	static readonly Vector3 ScrapeRot = new(Mathf.DegToRad(-19f), Mathf.DegToRad(5f), Mathf.DegToRad(-2f));
+	// Poses relative to the camera. Idle carries the blade well clear of the ground; the working
+	// pose holds it low and out in front, where it meets the ground when you look down at it.
+	static readonly Vector3 IdlePos = new(0.30f, -0.25f, -0.28f);
+	static readonly Vector3 IdleRot = new(Mathf.DegToRad(-6f), Mathf.DegToRad(7f), Mathf.DegToRad(-5f));
+	static readonly Vector3 ScrapePos = new(0.20f, -0.42f, -0.30f);
+	static readonly Vector3 ScrapeRot = new(Mathf.DegToRad(-14f), Mathf.DegToRad(3f), Mathf.DegToRad(-2f));
 
 	Node3D _pivot;
 	Node3D _blade;
-	Node3D _bladeTip;
 	MeshInstance3D _loadMesh;
 	float _scrapeBlend;
 	float _tossT = 1f;
@@ -46,10 +56,13 @@ public partial class Shovel : Node3D
 	float _jiggleT;
 	float _rumbleTimer;
 
+	/// <summary>True while the blade is touching snow or resting on the ground.</summary>
+	public bool InContact { get; private set; }
+
 	// Pushed pile: written into the snow field as a berm ahead of the blade (see SnowField.StampBerm).
-	Vector3 _scrapeCenter;
-	bool _scrapeCenterValid;
-	Vector3 _tipInScrapePose;
+	Vector3 _lastFront;
+	bool _lastFrontValid;
+	Vector3 _stampOrigin, _stampForward;
 	readonly RandomNumberGenerator _rng = new();
 
 	public override void _Ready()
@@ -65,14 +78,14 @@ public partial class Shovel : Node3D
 		var snow = new StandardMaterial3D { AlbedoColor = new Color(0.95f, 0.97f, 1f), Roughness = 0.9f };
 
 		// Shaft runs from the grip at the pivot down along -Z.
-		Part(_pivot, new CylinderMesh { TopRadius = 0.017f, BottomRadius = 0.017f, Height = 0.95f, RadialSegments = 12 },
-			wood, new Vector3(0, 0, -0.475f), new Vector3(Mathf.Pi / 2f, 0, 0));
+		Part(_pivot, new CylinderMesh { TopRadius = 0.017f, BottomRadius = 0.017f, Height = ShaftLength, RadialSegments = 12 },
+			wood, new Vector3(0, 0, -ShaftLength / 2f), new Vector3(Mathf.Pi / 2f, 0, 0));
 		Part(_pivot, new CylinderMesh { TopRadius = 0.022f, BottomRadius = 0.022f, Height = 0.13f, RadialSegments = 12 },
 			grip, new Vector3(0, 0, 0.02f), new Vector3(Mathf.Pi / 2f, 0, 0));
 		Part(_pivot, new CylinderMesh { TopRadius = 0.022f, BottomRadius = 0.022f, Height = 0.11f, RadialSegments = 12 },
 			grip, new Vector3(0, 0, 0.09f), new Vector3(0, 0, Mathf.Pi / 2f));
 
-		_blade = new Node3D { Position = new Vector3(0, 0, -0.95f), Rotation = new Vector3(Mathf.DegToRad(14f), 0, 0) };
+		_blade = new Node3D { Position = new Vector3(0, 0, -ShaftLength), Rotation = new Vector3(Mathf.DegToRad(26f), 0, 0) };
 		_pivot.AddChild(_blade);
 		Part(_blade, new BoxMesh { Size = new Vector3(0.5f, 0.022f, 0.4f) }, plastic, new Vector3(0, -0.02f, -0.18f), Vector3.Zero);
 		Part(_blade, new BoxMesh { Size = new Vector3(0.5f, 0.15f, 0.022f) }, plastic, new Vector3(0, 0.05f, 0.01f), new Vector3(Mathf.DegToRad(-12f), 0, 0));
@@ -82,16 +95,10 @@ public partial class Shovel : Node3D
 		Part(_blade, new CylinderMesh { TopRadius = 0.026f, BottomRadius = 0.03f, Height = 0.12f, RadialSegments = 12 },
 			plastic, new Vector3(0, 0.02f, 0.05f), new Vector3(Mathf.Pi / 2f, 0, 0));
 
-		_bladeTip = new Node3D { Position = new Vector3(0, -0.03f, -0.22f) };
-		_blade.AddChild(_bladeTip);
-
 		// A low heap of snow sitting in the scoop.
 		_loadMesh = Part(_blade, new SphereMesh { Radius = 0.25f, Height = 0.25f, IsHemisphere = true, RadialSegments = 20, Rings = 6 },
 			SnowField.SnowMaterial, new Vector3(0, -0.012f, -0.19f), Vector3.Zero);
 		_loadMesh.Visible = false;
-
-		// Where the blade tip sits, relative to the camera, in the steady scraping pose.
-		_tipInScrapePose = (new Transform3D(Basis.FromEuler(ScrapeRot), ScrapePos) * _blade.Transform * _bladeTip.Transform).Origin;
 
 		Apply(0f);
 	}
@@ -125,51 +132,7 @@ public partial class Shovel : Node3D
 		Scraping = want;
 		_scrapeBlend = Mathf.MoveToward(_scrapeBlend, want ? 1f : 0f, dt * 6f);
 
-		float target = 0f;
-		if (want && _scrapeBlend > 0.6f)
-		{
-			Vector3 fwd = Player.FlatForward;
-			Vector3 right = Player.FlatRight;
-			Vector3 aim = BladeGroundPoint();
-			Vector3 prev = _scrapeCenter;
-			_scrapeCenter = _scrapeCenterValid ? _scrapeCenter.Lerp(aim, 1f - Mathf.Exp(-18f * dt)) : aim;
-			float travel = _scrapeCenterValid ? prev.DistanceTo(_scrapeCenter) : 0f;
-			_scrapeCenterValid = true;
-			Vector3 center = _scrapeCenter;
-
-			// Lift the berm out of the field, scrape, then write it back in front of the blade.
-			Field.Unstamp();
-
-			// Fill the blade first; anything more gets pushed along in front of it.
-			float moved = Field.Scrape(center, fwd, BladeHalfWidth, BladeHalfDepth);
-			float onBlade = Mathf.Min(moved, Mathf.Max(0f, Capacity - Load));
-			Load += onBlade;
-			Push += moved - onBlade;
-
-			// A pushed pile sheds snow off both ends of the blade as you walk, leaving soft ridges.
-			if (Push > 0.002f)
-			{
-				float spill = Push * Mathf.Min(1f, SpillPerMetre * travel) + Mathf.Max(0f, Push - MaxPush);
-				if (spill > 1e-5f)
-				{
-					Push -= spill;
-					float side = BladeHalfWidth + 0.27f;
-					Field.Deposit(center + right * side + fwd * 0.05f, spill * 0.5f, 0.13f);
-					Field.Deposit(center - right * side + fwd * 0.05f, spill * 0.5f, 0.13f);
-				}
-			}
-
-			Field.StampBerm(center, fwd, BladeHalfWidth, BladeHalfDepth + 0.04f, Push);
-
-			float speed = new Vector2(Player.Velocity.X, Player.Velocity.Z).Length();
-			target = Mathf.Clamp(moved / dt / 0.025f, 0f, 1f) * 0.75f
-				+ Mathf.Clamp(speed / 2.5f, 0f, 1f) * (0.2f + 0.3f * PushFraction);
-		}
-		else
-		{
-			_scrapeCenterValid = false;
-			DropPush();
-		}
+		float target = CollideWithSnow(dt);
 		_intensity = Mathf.Lerp(_intensity, target, 1f - Mathf.Exp(-14f * dt));
 		Audio?.SetScrape(_intensity);
 
@@ -186,30 +149,98 @@ public partial class Shovel : Node3D
 	}
 
 	/// <summary>
-	/// Where the blade appears to touch the ground: project the on-screen blade from the camera onto
-	/// the ground, so you scrape exactly what you see the shovel over.
+	/// Test the scoop's underside against the snow and cut away whatever it passes through.
+	/// Returns how loud/strong the scrape should feel (0..1).
 	/// </summary>
-	/// <remarks>
-	/// Uses the steady scraping pose rather than the animated shovel, so head bob, sway and
-	/// the scraping rumble don't make the blade wander over the ground.
-	/// </remarks>
-	Vector3 BladeGroundPoint()
+	float CollideWithSnow(float dt)
 	{
-		Vector3 feet = Player.GlobalPosition;
-		Vector3 cam = Player.Camera.GlobalPosition;
-		Vector3 d = Player.Camera.GlobalTransform * _tipInScrapePose - cam;
-		Vector3 offset;
-		if (d.Y < -0.05f)
+		// Mid-toss the blade is up in the air and flipping: it touches nothing.
+		var blade = _blade.GlobalTransform;
+		Vector3 up = blade.Basis.Y.Normalized();
+		if (_tossT < 1f || up.Y < 0.3f)
 		{
-			Vector3 hit = cam + d * (-(cam.Y - feet.Y) / d.Y);
-			offset = hit - feet;
-			offset.Y = 0f;
+			LiftOff();
+			return 0f;
 		}
-		else offset = Player.FlatForward * MaxReach;
-		float len = offset.Length();
-		if (len < 0.001f) offset = Player.FlatForward * MinReach;
-		else offset *= Mathf.Clamp(len, MinReach, MaxReach) / len;
-		return feet + offset;
+
+		Vector3 across = blade.Basis.X.Normalized();
+		Vector3 back = blade.Basis.Z.Normalized();
+		Vector3 mid = blade * new Vector3(0, ScoopBottomY, ScoopMidZ);
+		Vector3 front = blade * new Vector3(0, ScoopBottomY, ScoopFrontZ);
+		Vector3 forward = new Vector3(-back.X, 0, -back.Z).Normalized();
+		Vector3 right = new Vector3(-forward.Z, 0, forward.X);
+		float lowest = LowestScoopPoint(blade, out Vector3 lowPoint);
+		float ground = Field.GroundHeight(lowPoint);
+
+		// Lift last tick's berm out, cut, then decide whether we're still pushing.
+		Field.Unstamp();
+		float moved = Field.CutUnderBlade(mid, up, across, back, ScoopHalfWidth,
+			ScoopFrontZ - ScoopMidZ, ScoopBackZ - ScoopMidZ, EdgeBite);
+		InContact = moved > 0f || lowest <= ground + 0.03f;
+
+		if (!InContact)
+		{
+			LiftOff();
+			return 0f;
+		}
+
+		// Fill the scoop first; anything more gets pushed along in front of it.
+		float onBlade = Mathf.Min(moved, Mathf.Max(0f, Capacity - Load));
+		Load += onBlade;
+		Push += moved - onBlade;
+
+		float travel = _lastFrontValid ? new Vector2(front.X - _lastFront.X, front.Z - _lastFront.Z).Length() : 0f;
+		_lastFront = front;
+		_lastFrontValid = true;
+
+		// A pushed pile sheds snow off both ends of the blade as you walk, leaving soft ridges.
+		if (Push > 0.002f)
+		{
+			float spill = Push * Mathf.Min(1f, SpillPerMetre * travel) + Mathf.Max(0f, Push - MaxPush);
+			if (spill > 1e-5f)
+			{
+				Push -= spill;
+				float side = ScoopHalfWidth + 0.28f;
+				Vector3 at = new Vector3(front.X, 0, front.Z) - forward * 0.12f;
+				Field.Deposit(at + right * side, spill * 0.5f, 0.13f);
+				Field.Deposit(at - right * side, spill * 0.5f, 0.13f);
+			}
+		}
+
+		_stampOrigin = new Vector3(front.X, 0, front.Z);
+		_stampForward = forward;
+		Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
+
+		float speed = new Vector2(Player.Velocity.X, Player.Velocity.Z).Length();
+		return Mathf.Clamp(moved / dt / 0.025f, 0f, 1f) * 0.75f
+			+ Mathf.Clamp(speed / 2.5f, 0f, 1f) * (0.2f + 0.3f * PushFraction);
+	}
+
+	/// <summary>The blade has left the snow: whatever it was pushing stays where it is.</summary>
+	void LiftOff()
+	{
+		InContact = false;
+		_lastFrontValid = false;
+		if (Push > 0f)
+		{
+			// The berm was lifted out for this tick's test; put it back and let it settle.
+			Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
+			DropPush();
+		}
+	}
+
+	/// <summary>World height of the lowest corner of the scoop's underside.</summary>
+	static float LowestScoopPoint(Transform3D blade, out Vector3 point)
+	{
+		float low = float.MaxValue;
+		point = blade.Origin;
+		foreach (float x in new[] { -ScoopHalfWidth, ScoopHalfWidth })
+		foreach (float z in new[] { ScoopBackZ, ScoopFrontZ })
+		{
+			Vector3 p = blade * new Vector3(x, ScoopBottomY, z);
+			if (p.Y < low) { low = p.Y; point = p; }
+		}
+		return low;
 	}
 
 	/// <summary>Leave the pushed pile where it is, as ordinary snow that settles.</summary>
@@ -309,5 +340,14 @@ public partial class Shovel : Node3D
 
 		_pivot.Position = pos;
 		_pivot.Rotation = rot;
+
+		// Your arms lower the working blade to meet the ground (within reach), and the blade can
+		// never sink into the ground. Snow is soft, so the blade goes through that instead.
+		if (Player?.Camera == null || Field == null) return;
+		float lowest = LowestScoopPoint(_blade.GlobalTransform, out Vector3 lowPoint);
+		float gap = lowest - (Field.GroundHeight(lowPoint) + 0.004f);
+		float down = gap < 0f ? gap : Mathf.Min(gap, ArmReach * b * (1f - flick));
+		if (Mathf.Abs(down) > 1e-5f)
+			_pivot.Position += Player.Camera.GlobalBasis.Inverse() * (Vector3.Down * down);
 	}
 }

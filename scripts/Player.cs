@@ -42,7 +42,7 @@ public partial class Player : CharacterBody3D
 
 		_head = new Node3D { Position = new Vector3(0, EyeHeight, 0) };
 		AddChild(_head);
-		Camera = new Camera3D { Fov = 72f, Near = 0.03f, Far = 400f, Current = true };
+		Camera = new Camera3D { Fov = 75f, Near = 0.03f, Far = 400f, Current = true };
 		_head.AddChild(Camera);
 
 		Shovel = new Shovel { Player = this, Field = Field, Audio = Audio };

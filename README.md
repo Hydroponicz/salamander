@@ -13,7 +13,7 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 | --- | --- | --- |
 | Walk | WASD / arrow keys | Left stick |
 | Look | Mouse | Right stick |
-| Scrape (lower the blade) | Hold left mouse | Hold RT (or LB) |
+| Lower the shovel | Hold left mouse | Hold RT (or LB) |
 | Toss the load | Right mouse, Space or E | A or RB |
 | Music on/off | M | Y |
 | New snowfall | N | Back / View |
@@ -33,7 +33,12 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
 
 - **Deformable snow.** The yard is a 10 cm heightfield of snow, rendered as chunked meshes
   that rebuild only where you dig. Cut edges stay crisp.
-- **Scrape and push.** Hold the mouse to lower the blade and walk. The shovel fills up first.
+- **A real shovel.** The shovel you see is the one that touches the snow. Snow only reacts where
+  the underside of the scoop actually passes through it. Hold the button to lower the shovel, then
+  look down at your work (about 35° or more) to set the blade on the ground. Look a little higher to
+  skim just the top layer, or look ahead to lift it clear. The blade rests on the pavement and lawn
+  instead of sinking into them.
+- **Scrape and push.** Walk with the blade down. The shovel fills up first.
   After that, the extra snow builds into a soft ridge in front of the blade. The ridge is part of
   the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
   it stays where it is and settles.
@@ -83,7 +88,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--pad` (simulated gamepad input), `--release` (let go of RT at the end), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--pad` (simulated gamepad input), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 

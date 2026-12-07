@@ -15,6 +15,7 @@ public partial class DebugTools : Node
 	string _shot;
 	int _shotFrame = 120;
 	bool _demo, _scrape, _toss, _title, _pad, _release;
+	float _turn = 0.35f;
 	int _frame;
 
 	public static void Attach(Node parent, Player player, SnowField field, Hud hud)
@@ -32,6 +33,7 @@ public partial class DebugTools : Node
 			else if (a == "--title") tools._title = true;
 			else if (a == "--pad") tools._pad = true;
 			else if (a == "--release") tools._release = true;
+			else if (a.StartsWith("--turn=")) tools._turn = a.Substring(7).ToFloat();
 			else if (a.StartsWith("--pose="))
 			{
 				var v = a.Substring(7).Split(',');
@@ -59,7 +61,7 @@ public partial class DebugTools : Node
 		{
 			var img = GetViewport().GetTexture().GetImage();
 			img.SavePng(_shot);
-			GD.Print($"Saved screenshot to {_shot} (cleared {_field.ClearedFraction:P0})");
+			GD.Print($"Saved screenshot to {_shot} (cleared {_field.ClearedFraction:P1}, shovel load {_player.Shovel.LoadFraction:P0}, blade touching snow: {_player.Shovel.InContact})");
 			GetTree().Quit();
 		}
 	}
@@ -76,7 +78,7 @@ public partial class DebugTools : Node
 		{
 			Axis(JoyAxis.LeftY, -1f);
 			Axis(JoyAxis.TriggerRight, 1f);
-			Axis(JoyAxis.RightX, 0.35f);
+			Axis(JoyAxis.RightX, _turn);
 		}
 		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
 		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release) Axis(JoyAxis.TriggerRight, 0f); }

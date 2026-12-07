@@ -23,8 +23,8 @@ public partial class Hud : CanvasLayer
 	/// <summary>Raised when the player chooses to get back to shoveling.</summary>
 	public event System.Action ResumeRequested;
 
-	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to scrape   ·   Right Mouse to toss   ·   M music   ·   Esc pause";
-	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to scrape   ·   A / RB to toss   ·   Y music   ·   Start pause";
+	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to lower the shovel   ·   Right Mouse to toss   ·   M music   ·   Esc pause";
+	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to lower the shovel   ·   A / RB to toss   ·   Y music   ·   Start pause";
 
 	static readonly Color Ink = new(0.97f, 0.97f, 1f);
 	static readonly Color Accent = new(1f, 0.78f, 0.5f);
