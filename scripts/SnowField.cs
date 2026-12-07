@@ -1,0 +1,466 @@
+using Godot;
+
+namespace SnowDay;
+
+/// <summary>
+/// A deformable heightfield of snow covering the yard. Heights are stored per grid point
+/// (in metres of snow above the ground) and rendered as a set of chunk meshes that are
+/// rebuilt only when touched. Snow that gets pushed or thrown is marked "loose" and slumps
+/// to a natural angle of repose; undisturbed snow keeps the crisp walls you cut into it.
+/// </summary>
+public partial class SnowField : Node3D
+{
+	public const float Cell = 0.1f;
+	public const float CellArea = Cell * Cell;
+	const int ChunkCells = 20;
+	const float VisibleThreshold = 0.016f;   // thinner snow than this is hidden
+	const float ClearedThreshold = 0.025f;   // goal points thinner than this count as clear
+	const float ReposeStep = 0.07f;          // max height difference between neighbours for loose snow
+
+	// Yard layout (world units, metres). Kept here so the world builder and gameplay agree.
+	public const float MinX = -13f, MaxX = 13f;
+	public const float MinZ = -7f, MaxZ = 14f;
+	public static readonly Rect2 Driveway = new(-4.5f, -7f, 4f, 15.7f);     // x, z, width, depth (incl. plow berm)
+	public static readonly Rect2 FrontWalk = new(2.4f, -6.9f, 1.2f, 12.9f);
+	public static readonly Rect2 Sidewalk = new(MinX, 6f, MaxX - MinX, 1.5f);
+	public const float StreetZ = 7.5f;
+
+	readonly int _cellsX = Mathf.RoundToInt((MaxX - MinX) / Cell);
+	readonly int _cellsZ = Mathf.RoundToInt((MaxZ - MinZ) / Cell);
+	int _px, _pz;
+	float[] _h;
+	float[] _loose;
+	bool[] _goal;
+	int[] _goalIdx;
+
+	int _chunksX, _chunksZ;
+	MeshInstance3D[] _chunkNodes;
+	ArrayMesh[] _chunkMeshes;
+	bool[] _dirty;
+	bool _anyDirty;
+
+	// Region where loose snow may still be settling.
+	bool _relaxActive;
+	int _ri0, _ri1, _rj0, _rj1;
+	int _relaxFrames;
+
+	float _recountTimer;
+
+	public float ClearedFraction { get; private set; }
+	public static ShaderMaterial SnowMaterial { get; private set; }
+
+	public override void _Ready()
+	{
+		_px = _cellsX + 1;
+		_pz = _cellsZ + 1;
+		_h = new float[_px * _pz];
+		_loose = new float[_px * _pz];
+		_goal = new bool[_px * _pz];
+
+		var goalList = new System.Collections.Generic.List<int>();
+		for (int j = 0; j < _pz; j++)
+		for (int i = 0; i < _px; i++)
+		{
+			var p = new Vector2(MinX + i * Cell, MinZ + j * Cell);
+			bool g = Inside(Driveway, p) || Inside(FrontWalk, p) || Inside(Sidewalk, p);
+			_goal[Idx(i, j)] = g;
+			if (g) goalList.Add(Idx(i, j));
+		}
+		_goalIdx = goalList.ToArray();
+
+		SnowMaterial ??= CreateSnowMaterial();
+
+		_chunksX = (_cellsX + ChunkCells - 1) / ChunkCells;
+		_chunksZ = (_cellsZ + ChunkCells - 1) / ChunkCells;
+		_chunkNodes = new MeshInstance3D[_chunksX * _chunksZ];
+		_chunkMeshes = new ArrayMesh[_chunksX * _chunksZ];
+		_dirty = new bool[_chunksX * _chunksZ];
+		for (int c = 0; c < _chunkNodes.Length; c++)
+		{
+			_chunkMeshes[c] = new ArrayMesh();
+			_chunkNodes[c] = new MeshInstance3D { Mesh = _chunkMeshes[c], MaterialOverride = SnowMaterial };
+			AddChild(_chunkNodes[c]);
+		}
+	}
+
+	static bool Inside(Rect2 r, Vector2 p) =>
+		p.X >= r.Position.X && p.X <= r.End.X && p.Y >= r.Position.Y && p.Y <= r.End.Y;
+
+	int Idx(int i, int j) => j * _px + i;
+
+	/// <summary>Lay down a fresh blanket of snow.</summary>
+	public void Generate(int seed)
+	{
+		var broad = new FastNoiseLite { Seed = seed, NoiseType = FastNoiseLite.NoiseTypeEnum.SimplexSmooth, Frequency = 0.07f };
+		var fine = new FastNoiseLite { Seed = seed + 17, NoiseType = FastNoiseLite.NoiseTypeEnum.SimplexSmooth, Frequency = 0.45f };
+		for (int j = 0; j < _pz; j++)
+		for (int i = 0; i < _px; i++)
+		{
+			float x = MinX + i * Cell, z = MinZ + j * Cell;
+			_h[Idx(i, j)] = InitialHeight(x, z, broad, fine);
+			_loose[Idx(i, j)] = 0f;
+		}
+		_relaxActive = false;
+		MarkAllDirty();
+		Recount();
+	}
+
+	static float InitialHeight(float x, float z, FastNoiseLite broad, FastNoiseLite fine)
+	{
+		if (z > StreetZ + 1.25f) return 0f; // the plow has been by
+
+		float h = 0.27f + 0.045f * broad.GetNoise2D(x, z) + 0.012f * fine.GetNoise2D(x, z);
+		h += 0.2f * Mathf.Exp(-(z - MinZ) / 1.1f);                 // drift against the house and back fence
+		h += 0.14f * Mathf.Exp(-(MaxX - Mathf.Abs(x)) / 0.9f);     // drifts along the side fences
+
+		if (z > StreetZ - 0.1f)
+		{
+			// The snowplow berm across the end of the driveway, with the street scraped clean behind it.
+			float t = Mathf.Clamp((z - (StreetZ - 0.1f)) / 1.35f, 0f, 1f);
+			float bump = Mathf.Sin(t * Mathf.Pi);
+			h = Mathf.Lerp(h, 0f, t) + bump * (0.36f + 0.1f * broad.GetNoise2D(x * 3f, 7f));
+		}
+		return Mathf.Max(h, 0f);
+	}
+
+	// ---------------------------------------------------------------- queries
+
+	public bool Contains(Vector3 p) => p.X >= MinX && p.X <= MaxX && p.Z >= MinZ && p.Z <= MaxZ;
+
+	/// <summary>Snow depth at a world position (bilinear), 0 outside the field.</summary>
+	public float DepthAt(Vector3 p)
+	{
+		if (!Contains(p)) return 0f;
+		float fx = (p.X - MinX) / Cell, fz = (p.Z - MinZ) / Cell;
+		int i = Mathf.Clamp((int)fx, 0, _px - 2), j = Mathf.Clamp((int)fz, 0, _pz - 2);
+		float tx = Mathf.Clamp(fx - i, 0f, 1f), tz = Mathf.Clamp(fz - j, 0f, 1f);
+		float a = Mathf.Lerp(_h[Idx(i, j)], _h[Idx(i + 1, j)], tx);
+		float b = Mathf.Lerp(_h[Idx(i, j + 1)], _h[Idx(i + 1, j + 1)], tx);
+		return Mathf.Lerp(a, b, tz);
+	}
+
+	/// <summary>Height of the visible surface (snow or ground) at a world position.</summary>
+	public float SurfaceHeight(Vector3 p)
+	{
+		if (Contains(p)) return DepthAt(p);
+		bool street = p.Z > StreetZ && p.Z < 14.5f;
+		return street ? 0f : 0.24f;
+	}
+
+	// ---------------------------------------------------------------- editing
+
+	/// <summary>
+	/// Scrape the snow under an oriented blade rectangle. Up to <paramref name="space"/> m³ goes
+	/// onto the shovel; anything beyond that is pushed into a berm just ahead of the blade.
+	/// Returns the volume that went onto the shovel. <paramref name="moved"/> is everything scraped.
+	/// </summary>
+	public float Scrape(Vector3 center, Vector3 forward, float halfWidth, float halfDepth, float space, out float moved)
+	{
+		forward.Y = 0;
+		forward = forward.Normalized();
+		var right = new Vector3(-forward.Z, 0, forward.X);
+		moved = 0f;
+
+		float reach = halfWidth + halfDepth + Cell;
+		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
+		if (i0 > i1 || j0 > j1) return 0f;
+
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			var d = new Vector3(MinX + i * Cell - center.X, 0, MinZ + j * Cell - center.Z);
+			if (Mathf.Abs(d.Dot(forward)) > halfDepth || Mathf.Abs(d.Dot(right)) > halfWidth) continue;
+			int k = Idx(i, j);
+			if (_h[k] <= 0f) continue;
+			moved += _h[k] * CellArea;
+			_h[k] = 0f;
+			_loose[k] = 0f;
+		}
+		if (moved <= 0f) return 0f;
+		MarkDirty(i0, i1, j0, j1);
+
+		float toShovel = Mathf.Min(moved, Mathf.Max(space, 0f));
+		float overflow = moved - toShovel;
+		if (overflow > 1e-6f)
+			DepositStrip(center + forward * (halfDepth + 0.09f), forward, right, halfWidth, 0.07f, overflow);
+		return toShovel;
+	}
+
+	void DepositStrip(Vector3 center, Vector3 forward, Vector3 right, float halfWidth, float halfDepth, float volume)
+	{
+		GridBounds(center, halfWidth + halfDepth + Cell, out int i0, out int i1, out int j0, out int j1);
+		int count = 0;
+		for (int pass = 0; pass < 2; pass++)
+		{
+			float each = pass == 1 ? volume / count / CellArea : 0f;
+			for (int j = j0; j <= j1; j++)
+			for (int i = i0; i <= i1; i++)
+			{
+				var d = new Vector3(MinX + i * Cell - center.X, 0, MinZ + j * Cell - center.Z);
+				if (Mathf.Abs(d.Dot(forward)) > halfDepth || Mathf.Abs(d.Dot(right)) > halfWidth) continue;
+				if (pass == 0) { count++; continue; }
+				int k = Idx(i, j);
+				_h[k] += each;
+				_loose[k] += each;
+			}
+			if (count == 0) return; // pushed off the edge of the yard
+		}
+		MarkDirty(i0, i1, j0, j1);
+		WakeRelax(i0, i1, j0, j1);
+	}
+
+	/// <summary>Drop a clump of snow, spread in a soft mound.</summary>
+	public void Deposit(Vector3 center, float volume, float radius)
+	{
+		GridBounds(center, radius * 1.8f, out int i0, out int i1, out int j0, out int j1);
+		if (i0 > i1 || j0 > j1) return;
+		float inv = 1f / (radius * radius * 0.5f);
+		float sum = 0f;
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			float dx = MinX + i * Cell - center.X, dz = MinZ + j * Cell - center.Z;
+			sum += Mathf.Exp(-(dx * dx + dz * dz) * inv);
+		}
+		if (sum <= 1e-6f) return;
+		float scale = volume / sum / CellArea;
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			float dx = MinX + i * Cell - center.X, dz = MinZ + j * Cell - center.Z;
+			float add = Mathf.Exp(-(dx * dx + dz * dz) * inv) * scale;
+			int k = Idx(i, j);
+			_h[k] += add;
+			_loose[k] += add;
+		}
+		MarkDirty(i0, i1, j0, j1);
+		WakeRelax(i0, i1, j0, j1);
+	}
+
+	void GridBounds(Vector3 c, float r, out int i0, out int i1, out int j0, out int j1)
+	{
+		i0 = Mathf.Max(0, Mathf.FloorToInt((c.X - r - MinX) / Cell));
+		i1 = Mathf.Min(_px - 1, Mathf.CeilToInt((c.X + r - MinX) / Cell));
+		j0 = Mathf.Max(0, Mathf.FloorToInt((c.Z - r - MinZ) / Cell));
+		j1 = Mathf.Min(_pz - 1, Mathf.CeilToInt((c.Z + r - MinZ) / Cell));
+	}
+
+	// ---------------------------------------------------------------- settling
+
+	void WakeRelax(int i0, int i1, int j0, int j1)
+	{
+		const int pad = 4;
+		i0 = Mathf.Max(1, i0 - pad); i1 = Mathf.Min(_px - 2, i1 + pad);
+		j0 = Mathf.Max(1, j0 - pad); j1 = Mathf.Min(_pz - 2, j1 + pad);
+		if (!_relaxActive)
+		{
+			_ri0 = i0; _ri1 = i1; _rj0 = j0; _rj1 = j1;
+			_relaxActive = true;
+		}
+		else
+		{
+			_ri0 = Mathf.Min(_ri0, i0); _ri1 = Mathf.Max(_ri1, i1);
+			_rj0 = Mathf.Min(_rj0, j0); _rj1 = Mathf.Max(_rj1, j1);
+		}
+		_relaxFrames = 0;
+	}
+
+	public override void _PhysicsProcess(double delta)
+	{
+		if (!_relaxActive) return;
+		float movedTotal = 0f;
+		for (int iter = 0; iter < 3; iter++)
+			movedTotal += RelaxPass();
+		_relaxFrames++;
+		if (movedTotal > 0f)
+		{
+			MarkDirty(_ri0 - 1, _ri1 + 1, _rj0 - 1, _rj1 + 1);
+			// Let the active region creep outward while snow is still flowing.
+			_ri0 = Mathf.Max(1, _ri0 - 1); _ri1 = Mathf.Min(_px - 2, _ri1 + 1);
+			_rj0 = Mathf.Max(1, _rj0 - 1); _rj1 = Mathf.Min(_pz - 2, _rj1 + 1);
+		}
+		if (movedTotal < 1e-5f || _relaxFrames > 240) _relaxActive = false;
+	}
+
+	float RelaxPass()
+	{
+		float moved = 0f;
+		for (int j = _rj0; j <= _rj1; j++)
+		for (int i = _ri0; i <= _ri1; i++)
+		{
+			int k = Idx(i, j);
+			if (_loose[k] <= 1e-5f) continue;
+			moved += Slump(k, k - 1);
+			moved += Slump(k, k + 1);
+			moved += Slump(k, k - _px);
+			moved += Slump(k, k + _px);
+		}
+		return moved;
+	}
+
+	float Slump(int from, int to)
+	{
+		float diff = _h[from] - _h[to];
+		if (diff <= ReposeStep) return 0f;
+		float amt = Mathf.Min((diff - ReposeStep) * 0.25f, _loose[from]);
+		if (amt <= 0f) return 0f;
+		_h[from] -= amt; _loose[from] -= amt;
+		_h[to] += amt; _loose[to] += amt;
+		return amt;
+	}
+
+	// ---------------------------------------------------------------- progress
+
+	void Recount()
+	{
+		int clear = 0;
+		foreach (int k in _goalIdx)
+			if (_h[k] < ClearedThreshold) clear++;
+		ClearedFraction = _goalIdx.Length == 0 ? 0f : (float)clear / _goalIdx.Length;
+	}
+
+	// ---------------------------------------------------------------- meshing
+
+	void MarkAllDirty()
+	{
+		for (int c = 0; c < _dirty.Length; c++) _dirty[c] = true;
+		_anyDirty = true;
+	}
+
+	void MarkDirty(int i0, int i1, int j0, int j1)
+	{
+		// Normals read one point beyond, so pad by one before mapping to chunks.
+		int ci0 = Mathf.Clamp((i0 - 1) / ChunkCells, 0, _chunksX - 1);
+		int ci1 = Mathf.Clamp((i1 + 1) / ChunkCells, 0, _chunksX - 1);
+		int cj0 = Mathf.Clamp((j0 - 1) / ChunkCells, 0, _chunksZ - 1);
+		int cj1 = Mathf.Clamp((j1 + 1) / ChunkCells, 0, _chunksZ - 1);
+		for (int cj = cj0; cj <= cj1; cj++)
+		for (int ci = ci0; ci <= ci1; ci++)
+			_dirty[cj * _chunksX + ci] = true;
+		_anyDirty = true;
+	}
+
+	public override void _Process(double delta)
+	{
+		_recountTimer -= (float)delta;
+		if (_recountTimer <= 0f)
+		{
+			_recountTimer = 0.2f;
+			Recount();
+		}
+
+		if (!_anyDirty) return;
+		_anyDirty = false;
+		for (int cj = 0; cj < _chunksZ; cj++)
+		for (int ci = 0; ci < _chunksX; ci++)
+		{
+			int c = cj * _chunksX + ci;
+			if (!_dirty[c]) continue;
+			_dirty[c] = false;
+			BuildChunk(ci, cj);
+		}
+	}
+
+	float DisplayY(int i, int j)
+	{
+		i = Mathf.Clamp(i, 0, _px - 1);
+		j = Mathf.Clamp(j, 0, _pz - 1);
+		float h = _h[Idx(i, j)];
+		return h > VisibleThreshold ? h : -0.08f;
+	}
+
+	void BuildChunk(int ci, int cj)
+	{
+		int i0 = ci * ChunkCells, j0 = cj * ChunkCells;
+		int nx = Mathf.Min(ChunkCells, _cellsX - i0);
+		int nz = Mathf.Min(ChunkCells, _cellsZ - j0);
+		var mesh = _chunkMeshes[cj * _chunksX + ci];
+		mesh.ClearSurfaces();
+
+		// Skip chunks that are entirely cleared.
+		bool any = false;
+		for (int j = 0; j <= nz && !any; j++)
+		for (int i = 0; i <= nx; i++)
+			if (_h[Idx(i0 + i, j0 + j)] > VisibleThreshold) { any = true; break; }
+		if (!any) return;
+
+		int vx = nx + 1, vz = nz + 1;
+		var verts = new Vector3[vx * vz];
+		var norms = new Vector3[vx * vz];
+		for (int j = 0; j < vz; j++)
+		for (int i = 0; i < vx; i++)
+		{
+			int gi = i0 + i, gj = j0 + j;
+			int v = j * vx + i;
+			verts[v] = new Vector3(MinX + gi * Cell, DisplayY(gi, gj), MinZ + gj * Cell);
+			float hl = DisplayY(gi - 1, gj), hr = DisplayY(gi + 1, gj);
+			float hd = DisplayY(gi, gj - 1), hu = DisplayY(gi, gj + 1);
+			norms[v] = new Vector3(hl - hr, 2f * Cell, hd - hu).Normalized();
+		}
+
+		var idx = new int[nx * nz * 6];
+		int t = 0;
+		for (int j = 0; j < nz; j++)
+		for (int i = 0; i < nx; i++)
+		{
+			int a = j * vx + i, b = a + 1, c = a + vx, d = c + 1;
+			idx[t++] = a; idx[t++] = b; idx[t++] = c;
+			idx[t++] = b; idx[t++] = d; idx[t++] = c;
+		}
+
+		var arrays = new Godot.Collections.Array();
+		arrays.Resize((int)Mesh.ArrayType.Max);
+		arrays[(int)Mesh.ArrayType.Vertex] = verts;
+		arrays[(int)Mesh.ArrayType.Normal] = norms;
+		arrays[(int)Mesh.ArrayType.Index] = idx;
+		mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+	}
+
+	static ShaderMaterial CreateSnowMaterial()
+	{
+		var shader = new Shader
+		{
+			Code = @"
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+
+uniform vec3 snow_color : source_color = vec3(0.94, 0.96, 1.0);
+uniform vec3 shade_color : source_color = vec3(0.70, 0.79, 0.94);
+
+varying vec3 world_pos;
+varying vec3 world_normal;
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+float hash13(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.zyx + 31.32);
+	return fract((p.x + p.y) * p.z);
+}
+
+void fragment() {
+	float up = clamp(normalize(world_normal).y, 0.0, 1.0);
+	vec3 col = mix(shade_color, snow_color, smoothstep(0.3, 0.95, up));
+	col *= 0.975 + 0.025 * hash13(floor(world_pos * 37.0));
+	ALBEDO = col;
+	ROUGHNESS = 0.82;
+	SPECULAR = 0.35;
+	BACKLIGHT = vec3(0.12, 0.14, 0.18);
+
+	// Tiny glints that twinkle as you move your head.
+	vec3 cell = floor(world_pos * 60.0);
+	float h = hash13(cell);
+	vec3 to_cam = CAMERA_POSITION_WORLD - world_pos;
+	float dist = length(to_cam);
+	float tw = fract(h * 91.7 + dot(to_cam / dist, vec3(13.1, 7.7, 11.3)) * 1.5);
+	float glint = step(0.986, h) * smoothstep(0.82, 1.0, tw) * (1.0 - smoothstep(3.0, 12.0, dist));
+	EMISSION = vec3(glint * 1.6);
+}
+"
+		};
+		return new ShaderMaterial { Shader = shader };
+	}
+}

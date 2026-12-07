@@ -1,0 +1,13 @@
+# Godot
+.godot/
+/android/
+*.translation
+export_presets.cfg
+
+# .NET
+bin/
+obj/
+.mono/
+*.user
+.vs/
+.idea/

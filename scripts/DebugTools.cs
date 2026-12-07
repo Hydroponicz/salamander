@@ -1,0 +1,84 @@
+using Godot;
+
+namespace SnowDay;
+
+/// <summary>
+/// Optional command-line helpers for capturing screenshots and testing without a mouse.
+/// Pass arguments after "--", for example:
+///   godot -- --pose=-2.5,0,9,0,-0.3 --demo --screenshot=shot.png
+/// </summary>
+public partial class DebugTools : Node
+{
+	Player _player;
+	SnowField _field;
+	Hud _hud;
+	string _shot;
+	int _shotFrame = 120;
+	bool _demo, _scrape, _toss, _title;
+	int _frame;
+
+	public static void Attach(Node parent, Player player, SnowField field, Hud hud)
+	{
+		var args = OS.GetCmdlineUserArgs();
+		if (args.Length == 0) return;
+		var tools = new DebugTools { _player = player, _field = field, _hud = hud, Name = "DebugTools" };
+		foreach (var a in args)
+		{
+			if (a.StartsWith("--screenshot=")) tools._shot = a.Substring(13);
+			else if (a.StartsWith("--frames=")) tools._shotFrame = a.Substring(9).ToInt();
+			else if (a == "--demo") tools._demo = true;
+			else if (a == "--scrape") tools._scrape = true;
+			else if (a == "--toss") tools._toss = true;
+			else if (a == "--title") tools._title = true;
+			else if (a.StartsWith("--pose="))
+			{
+				var v = a.Substring(7).Split(',');
+				player.Position = new Vector3(v[0].ToFloat(), v[1].ToFloat(), v[2].ToFloat());
+				tools.CallDeferred(MethodName.ApplyLook, v[3].ToFloat(), v[4].ToFloat());
+			}
+		}
+		parent.AddChild(tools);
+	}
+
+	void ApplyLook(float yaw, float pitch) => _player.SetLook(yaw, pitch);
+
+	public override void _Process(double delta)
+	{
+		_frame++;
+		if (_frame == 3)
+		{
+			_hud.SetPaused(_title);
+			if (_scrape) _player.Shovel.ForceScrape = true;
+			if (_demo) Demo();
+		}
+		if (_toss && _frame % 40 == 20) _player.Shovel.DebugToss(Shovel.Capacity);
+		if (_shot != null && _frame == _shotFrame)
+		{
+			var img = GetViewport().GetTexture().GetImage();
+			img.SavePng(_shot);
+			GD.Print($"Saved screenshot to {_shot} (cleared {_field.ClearedFraction:P0})");
+			GetTree().Quit();
+		}
+	}
+
+	/// <summary>Shovel part of the driveway and throw the snow onto the lawn.</summary>
+	void Demo()
+	{
+		var fwd = new Vector3(0, 0, -1);
+		for (float x = -4.2f; x <= -2.4f; x += 0.55f)
+		{
+			float load = 0f;
+			for (float z = 8.6f; z >= -2f; z -= 0.05f)
+			{
+				load += _field.Scrape(new Vector3(x, 0, z), fwd, 0.29f, 0.09f, Shovel.Capacity - load, out _);
+				if (load >= Shovel.Capacity * 0.98f)
+				{
+					_field.Deposit(new Vector3(-6.2f + GD.Randf() * 0.8f, 0, z), load, 0.26f);
+					load = 0f;
+				}
+			}
+		}
+		for (float z = 5.9f; z >= 0f; z -= 0.05f)
+			_field.Scrape(new Vector3(3f, 0, z), fwd, 0.29f, 0.09f, 1f, out _);
+	}
+}
