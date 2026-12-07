@@ -34,8 +34,9 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
 - **Deformable snow.** The yard is a 10 cm heightfield of snow, rendered as chunked meshes
   that rebuild only where you dig. Cut edges stay crisp.
 - **Scrape and push.** Hold the mouse to lower the blade and walk. The shovel fills up first.
-  After that, the extra snow rides ahead of the blade as a growing mound and sheds soft ridges
-  off both sides as you walk. Let go and the mound stays where it is.
+  After that, the extra snow builds into a soft ridge in front of the blade. The ridge is part of
+  the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
+  it stays where it is and settles.
 - **Toss.** Thrown snow flies in an arc and lands as a soft mound. Loose snow settles to a
   natural angle of repose.
 - **A heavy shovel feels heavy.** Deep drifts and a full blade slow you down a little.

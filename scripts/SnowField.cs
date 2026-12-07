@@ -179,6 +179,95 @@ public partial class SnowField : Node3D
 		return moved;
 	}
 
+	// ---------------------------------------------------------------- pushed berm
+
+	// The snow being pushed is written into the field as a temporary "stamp" just ahead of the
+	// blade. Each frame it is lifted back out, the blade scrapes, and the stamp is written again at
+	// the new position, so the pile moves smoothly and looks like part of the snow around it.
+	readonly System.Collections.Generic.List<int> _stampIdx = new();
+	readonly System.Collections.Generic.List<float> _stampAmt = new();
+	int _si0, _si1, _sj0, _sj1;
+
+	/// <summary>Remove the berm written by the last <see cref="StampBerm"/>.</summary>
+	public void Unstamp()
+	{
+		if (_stampIdx.Count == 0) return;
+		for (int n = 0; n < _stampIdx.Count; n++)
+		{
+			int k = _stampIdx[n];
+			_h[k] = Mathf.Max(0f, _h[k] - _stampAmt[n]);
+			_loose[k] = Mathf.Min(_loose[k], _h[k]);
+		}
+		MarkDirty(_si0, _si1, _sj0, _sj1);
+		_stampIdx.Clear();
+		_stampAmt.Clear();
+	}
+
+	/// <summary>Turn the current berm into ordinary snow that can settle (when you stop pushing).</summary>
+	public void CommitStamp()
+	{
+		if (_stampIdx.Count == 0) return;
+		for (int n = 0; n < _stampIdx.Count; n++)
+		{
+			int k = _stampIdx[n];
+			_loose[k] = Mathf.Min(_h[k], _loose[k] + _stampAmt[n]);
+		}
+		WakeRelax(_si0, _si1, _sj0, _sj1);
+		_stampIdx.Clear();
+		_stampAmt.Clear();
+	}
+
+	/// <summary>
+	/// Write <paramref name="volume"/> m³ of snow as a berm piled against the front of the blade:
+	/// a soft rounded ridge just ahead of the blade that tapers forward and around its ends.
+	/// </summary>
+	public void StampBerm(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
+	{
+		Unstamp();
+		if (volume <= 1e-5f) return;
+		forward.Y = 0;
+		forward = forward.Normalized();
+		var right = new Vector3(-forward.Z, 0, forward.X);
+
+		float length = Mathf.Clamp(0.2f + 0.75f * Mathf.Pow(volume, 1f / 3f), 0.22f, 0.75f);
+		float peak = 0.38f * length;
+		float sideFall = 0.15f + 0.35f * length;
+		float maxU = length * 2.4f;
+		float maxV = halfWidth + sideFall * 2.5f;
+		Vector3 origin = bladeCenter + forward * frontOffset;
+		GridBounds(origin + forward * (maxU * 0.5f), maxU * 0.5f + maxV, out int i0, out int i1, out int j0, out int j1);
+		if (i0 > i1 || j0 > j1) return;
+
+		float sum = 0f;
+		for (int pass = 0; pass < 2; pass++)
+		{
+			float scale = pass == 1 ? volume / (sum * CellArea) : 0f;
+			for (int j = j0; j <= j1; j++)
+			for (int i = i0; i <= i1; i++)
+			{
+				var d = new Vector3(MinX + i * Cell - origin.X, 0, MinZ + j * Cell - origin.Z);
+				float u = d.Dot(forward);
+				if (u < 0f || u > maxU) continue;
+				float v = Mathf.Abs(d.Dot(right));
+				if (v > maxV) continue;
+				// Rises from the blade edge, crests a little ahead, then tapers off forward.
+				float along = (u / peak) * Mathf.Exp(1f - u / peak);
+				float over = Mathf.Max(0f, v - halfWidth) / sideFall;
+				float w = along * Mathf.Exp(-over * over);
+				if (w < 1e-3f) continue;
+				if (pass == 0) { sum += w; continue; }
+				int k = Idx(i, j);
+				float add = w * scale;
+				_h[k] += add;
+				_stampIdx.Add(k);
+				_stampAmt.Add(add);
+			}
+			if (sum <= 0f) return; // off the edge of the yard
+		}
+		_si0 = i0; _si1 = i1; _sj0 = j0; _sj1 = j1;
+		MarkDirty(i0, i1, j0, j1);
+	}
+
 	/// <summary>Drop a clump of snow, spread in a soft mound.</summary>
 	public void Deposit(Vector3 center, float volume, float radius)
 	{
