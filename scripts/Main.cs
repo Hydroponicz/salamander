@@ -47,6 +47,11 @@ public partial class Main : Node3D
 		_hud.ResumeRequested += Resume;
 		_hud.CatalogRequested += () => OpenCatalog(fromPause: true);
 		_hud.CatalogClosed += CloseCatalog;
+		if (OS.IsDebugBuild())
+		{
+			_hud.AddDebugMenu(_player, _field, NewSnowfall);
+			_hud.DebugClosed += CloseDebug;
+		}
 		Progress.Changed += OnProgressChanged;
 		_player.Shovel.Equip(Gear.Shovel(Progress.Equipped));
 		_paidPercent = Mathf.FloorToInt(_field.ClearedFraction * 100f);
@@ -71,6 +76,7 @@ public partial class Main : Node3D
 		AddKeys("toggle_music", Key.M);
 		AddKeys("new_snowfall", Key.N);
 		AddKeys("catalog", Key.C, Key.Tab);
+		AddKeys("debug_menu", Key.F1);
 		AddKeys("pause", Key.Escape);
 		AddKeys("volume_up", Key.Equal, Key.KpAdd);
 		AddKeys("volume_down", Key.Minus, Key.KpSubtract);
@@ -214,6 +220,22 @@ public partial class Main : Node3D
 			|| (e is InputEventMouseMotion mm && mm.Relative.LengthSquared() > 9f);
 
 		if (pad) GameState.ControllerDevice = e.Device;
+
+		// Debug menu: F1, or click both sticks together on a controller.
+		if (OS.IsDebugBuild() && !_hud.CatalogOpen)
+		{
+			bool combo = e is InputEventJoypadButton { Pressed: true } jb
+				&& (jb.ButtonIndex == JoyButton.LeftStick && Input.IsJoyButtonPressed(jb.Device, JoyButton.RightStick)
+					|| jb.ButtonIndex == JoyButton.RightStick && Input.IsJoyButtonPressed(jb.Device, JoyButton.LeftStick));
+			if (combo || e.IsActionPressed("debug_menu"))
+			{
+				if (_hud.DebugOpen) CloseDebug();
+				else OpenDebug();
+				GetViewport().SetInputAsHandled();
+				if (pad && !GameState.UsingController) SetControllerMode(true);
+				return;
+			}
+		}
 		if (pad && !GameState.UsingController) SetControllerMode(true);
 		else if (desk && GameState.UsingController) SetControllerMode(false);
 	}
@@ -254,6 +276,15 @@ public partial class Main : Node3D
 
 	public override void _UnhandledInput(InputEvent e)
 	{
+		if (_hud.DebugOpen)
+		{
+			if (e.IsActionPressed("pause") || e.IsActionPressed("ui_cancel"))
+			{
+				CloseDebug();
+				GetViewport().SetInputAsHandled();
+			}
+			return;
+		}
 		if (_hud.CatalogOpen)
 		{
 			if (e.IsActionPressed("pause") || e.IsActionPressed("ui_cancel") || e.IsActionPressed("catalog"))
@@ -309,6 +340,24 @@ public partial class Main : Node3D
 	bool _catalogFromPause;
 
 	public void OpenCatalogForDebug() => OpenCatalog(fromPause: false);
+
+	bool _debugFromPause;
+
+	public void OpenDebug()
+	{
+		_debugFromPause = !GameState.Playing;
+		GameState.Playing = false;
+		Input.MouseMode = Input.MouseModeEnum.Visible;
+		Input.StopJoyVibration(GameState.ControllerDevice);
+		_hud.ShowDebug(true);
+	}
+
+	void CloseDebug()
+	{
+		_hud.ShowDebug(false);
+		if (_debugFromPause) Pause();
+		else Resume();
+	}
 
 	void OpenCatalog(bool fromPause)
 	{

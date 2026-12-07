@@ -20,8 +20,67 @@ public static class Progress
 	/// <summary>Raised whenever money, shovels or upgrades change.</summary>
 	public static event System.Action Changed;
 
+	const string SandboxPath = "user://debug_save.cfg";
+
 	/// <summary>Where saves go; the debug tools point this somewhere else so tests never touch a real save.</summary>
 	public static string SavePath = Path;
+
+	/// <summary>True while progress is being saved to the debug sandbox instead of the real save.</summary>
+	public static bool Sandbox => SavePath != Path;
+
+	/// <summary>
+	/// Switch the debug sandbox on (keep playing from the current progress, but save elsewhere)
+	/// or off (reload the real save).
+	/// </summary>
+	public static void SetSandbox(bool on)
+	{
+		if (on == Sandbox) return;
+		if (on)
+		{
+			SavePath = SandboxPath;
+			Save();
+		}
+		else
+		{
+			SavePath = Path;
+			DebugReset(0);
+			Load();
+		}
+		Changed?.Invoke();
+	}
+
+	public static void DebugSetMoney(int money)
+	{
+		Money = Mathf.Max(0, money);
+		Save();
+		Changed?.Invoke();
+	}
+
+	/// <summary>Own a shovel without paying for it.</summary>
+	public static void DebugGrantOnly(string shovelId)
+	{
+		_owned.Add(shovelId);
+		Save();
+		Changed?.Invoke();
+	}
+
+	/// <summary>Own a shovel without paying for it, and use it.</summary>
+	public static void DebugGrant(string shovelId)
+	{
+		_owned.Add(shovelId);
+		Equipped = shovelId;
+		Save();
+		Changed?.Invoke();
+	}
+
+	public static void DebugSetLevel(string upgradeId, int level)
+	{
+		var u = Gear.Upgrade(upgradeId);
+		if (u == null) return;
+		_levels[upgradeId] = Mathf.Clamp(level, 0, u.MaxLevel);
+		Save();
+		Changed?.Invoke();
+	}
 
 	public static bool Owns(string shovelId) => _owned.Contains(shovelId);
 	public static int Level(string upgradeId) => _levels.TryGetValue(upgradeId, out int l) ? l : 0;

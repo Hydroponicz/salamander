@@ -50,6 +50,22 @@ pause screen). Your tips, shovels and upgrades are saved to `user://save.cfg`.
 
 You can switch between shovels you own at any time from the catalog.
 
+### Debug menu
+
+In debug builds (running from the Godot editor), press **F1** or **click both sticks** on a
+controller to open a debug menu. It's one list you can drive with the d-pad (A to use an item,
+B to close), with options to:
+
+- add or clear tips
+- switch to any shovel, or own them all
+- step each upgrade through its levels, or max or remove them all
+- fill or empty the scoop
+- clear the whole job (to see the completion bonus)
+- start a new snowfall
+
+The first time you open it, it switches to a **sandbox save** so testing can't spoil your real
+progress. You can turn the sandbox off from the menu to go back to your real save.
+
 The pause screen has **Volume**, **Effects** and **Music** sliders. They are saved to
 `user://settings.cfg`, so they stay set between sessions.
 
@@ -130,7 +146,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--money=<n>` (start with n tips), `--shovel=<id>` (buy and use pusher, deep, steel or sleigh), `--catalog` (open the catalog), `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: push into the garage, step back, empty the scoop, scrape the door again, step back and print how much snow is left at the wall), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--money=<n>` (start with n tips), `--shovel=<id>` (buy and use pusher, deep, steel or sleigh), `--catalog` (open the catalog), `--debugmenu` (open the debug menu), `--padmenu` (drive the debug menu with a simulated controller), `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: push into the garage, step back, empty the scoop, scrape the door again, step back and print how much snow is left at the wall), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 

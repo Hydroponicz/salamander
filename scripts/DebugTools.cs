@@ -14,7 +14,7 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff, _catalog;
+	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff, _catalog, _debugMenu, _padMenu;
 	float _turn = 0.35f;
 	float _charge = -1f, _side;
 	int _frame;
@@ -43,6 +43,8 @@ public partial class DebugTools : Node
 				Progress.BuyShovel(spec);
 			}
 			else if (a == "--catalog") tools._catalog = true;
+			else if (a == "--debugmenu") tools._debugMenu = true;
+			else if (a == "--padmenu") tools._padMenu = true;
 			else if (a == "--scrape") tools._scrape = true;
 			else if (a == "--toss") tools._toss = true;
 			else if (a == "--title") tools._title = true;
@@ -72,6 +74,7 @@ public partial class DebugTools : Node
 			if (_scrape) _player.Shovel.ForceScrape = true;
 			if (_demo || _scraps) Demo();
 			if (_catalog) GetParent().Call("OpenCatalogForDebug");
+			if (_debugMenu) GetParent().Call("OpenDebug");
 			if (_scraps) Scraps();
 			if (_charge >= 0f)
 			{
@@ -81,6 +84,7 @@ public partial class DebugTools : Node
 			}
 		}
 		if (_pad) SimulatePad();
+		if (_padMenu) SimulatePadMenu();
 		if (_toss && _frame % 40 == 20) _player.Shovel.DebugToss(_player.Shovel.Capacity);
 		if (_shot != null && _frame == _shotFrame)
 		{
@@ -118,6 +122,31 @@ public partial class DebugTools : Node
 		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release) Axis(JoyAxis.TriggerRight, 0f); }
 		if (_frame % 30 == 0)
 			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1} scooped={_player.Shovel.StatScooped * 1000f:F1}L shoved={_player.Shovel.StatShoved * 1000f:F1}L pressed={_player.Shovel.StatPressed * 1000f:F1}L");
+	}
+
+	/// <summary>
+	/// Drive the debug menu with fake gamepad input: start, click both sticks, move down to the
+	/// Wide Pusher, press A, add $100 on the way back up, then close with B.
+	/// </summary>
+	void SimulatePadMenu()
+	{
+		int[] downs = { 30, 36, 42, 48 };
+		if (_frame == 5) Press(JoyButton.A, true);
+		if (_frame == 6) Press(JoyButton.A, false);
+		if (_frame == 20) Press(JoyButton.LeftStick, true);
+		if (_frame == 21) Press(JoyButton.RightStick, true);
+		if (_frame == 23) { Press(JoyButton.LeftStick, false); Press(JoyButton.RightStick, false); }
+		foreach (int f in downs)
+		{
+			if (_frame == f) Press(JoyButton.DpadDown, true);
+			if (_frame == f + 2) Press(JoyButton.DpadDown, false);
+		}
+		if (_frame == 56) Press(JoyButton.A, true);
+		if (_frame == 58) Press(JoyButton.A, false);
+		if (_frame == 64) GD.Print($"padmenu: open={_hud.DebugOpen} shovel={_player.Shovel.Spec.Name} money={Progress.Money} sandbox={Progress.Sandbox}");
+		if (_frame == 70) Press(JoyButton.B, true);
+		if (_frame == 72) Press(JoyButton.B, false);
+		if (_frame == 80) GD.Print($"padmenu: open={_hud.DebugOpen} playing={GameState.Playing} shovel={_player.Shovel.Spec.Name}");
 	}
 
 	static void Press(JoyButton b, bool down) =>

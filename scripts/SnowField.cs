@@ -603,6 +603,18 @@ public partial class SnowField : Node3D
 
 	// ---------------------------------------------------------------- meshing
 
+	/// <summary>Debug: clear every bit of snow the job asks for, at once.</summary>
+	public void DebugClearGoal()
+	{
+		foreach (int k in _goalIdx)
+		{
+			_h[k] = 0f;
+			_loose[k] = 0f;
+		}
+		MarkAllDirty();
+		Recount();
+	}
+
 	void MarkAllDirty()
 	{
 		for (int c = 0; c < _dirty.Length; c++) _dirty[c] = true;

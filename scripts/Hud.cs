@@ -21,6 +21,12 @@ public partial class Hud : CanvasLayer
 	Label _tips;
 	Tween _tipsTween;
 	Catalog _catalog;
+	DebugMenu _debug;
+
+	/// <summary>True while the debug menu is open.</summary>
+	public bool DebugOpen => _debug?.Visible ?? false;
+	/// <summary>The debug menu was closed.</summary>
+	public event System.Action DebugClosed;
 
 	/// <summary>True while the hardware catalog is open.</summary>
 	public bool CatalogOpen => _catalog.Visible;
@@ -183,6 +189,29 @@ public partial class Hud : CanvasLayer
 		_tipsTween.TweenProperty(_tips, "scale", Vector2.One, 0.35).SetTrans(Tween.TransitionType.Back);
 		_tipsTween.TweenInterval(1.2);
 		_tipsTween.TweenCallback(Callable.From(UpdateTips));
+	}
+
+	/// <summary>Create the debug menu (debug builds only).</summary>
+	public void AddDebugMenu(Player player, SnowField field, System.Action newSnowfall)
+	{
+		_debug = new DebugMenu { Visible = false, Player = player, Field = field, NewSnowfall = newSnowfall };
+		_debug.Closed += () => DebugClosed?.Invoke();
+		AddChild(_debug);
+	}
+
+	public void ShowDebug(bool open)
+	{
+		if (_debug == null) return;
+		if (open)
+		{
+			_pause.Visible = false;
+			_debug.Open();
+		}
+		else
+		{
+			_debug.Visible = false;
+			GetViewport().GuiReleaseFocus();
+		}
 	}
 
 	public void ShowCatalog(bool open)
