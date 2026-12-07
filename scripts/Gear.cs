@@ -11,7 +11,7 @@ public sealed class ShovelSpec
 	public float HalfWidth = 0.25f;   // half the blade's width (m)
 	public float Length = 0.4f;       // depth of the scoop from back wall to front edge (m)
 	public float WallHeight = 0.15f;  // height of the back wall (side walls are about half that)
-	public float Capacity = 0.07f;    // m³ the scoop holds before it starts pushing a berm
+	public float Capacity = 0.18f;    // m³ the scoop holds before it starts pushing a berm
 	public float MaxPush = 0.22f;     // m³ it can push before snow spills off the ends
 	public float EdgeBite = 0.02f;    // how far below the plate the edge scrapes (cleaner with steel)
 	public float Throw = 1f;          // throw speed multiplier
@@ -50,7 +50,7 @@ public static class Gear
 			Id = "pusher", Name = "Wide Pusher", Price = 60,
 			Blurb = "A broad, shallow blade for walking long clean lanes. Awkward to throw with.",
 			HalfWidth = 0.4f, Length = 0.3f, WallHeight = 0.12f,
-			Capacity = 0.055f, MaxPush = 0.42f, Throw = 0.78f, ChargeTime = 0.95f,
+			Capacity = 0.14f, MaxPush = 0.42f, Throw = 0.78f, ChargeTime = 0.95f,
 			Blade = new Color(0.2f, 0.42f, 0.78f), Shaft = new Color(0.2f, 0.2f, 0.22f),
 		},
 		new()
@@ -58,7 +58,7 @@ public static class Gear
 			Id = "deep", Name = "Deep Scoop", Price = 90,
 			Blurb = "Tall sides and a long scoop: carries nearly twice as much per throw.",
 			HalfWidth = 0.27f, Length = 0.48f, WallHeight = 0.2f,
-			Capacity = 0.13f, MaxPush = 0.24f, Throw = 1.05f, ChargeTime = 0.85f, Weight = 1.1f,
+			Capacity = 0.32f, MaxPush = 0.24f, Throw = 1.05f, ChargeTime = 0.85f, Weight = 1.1f,
 			Blade = new Color(0.27f, 0.58f, 0.36f),
 		},
 		new()
@@ -66,7 +66,7 @@ public static class Gear
 			Id = "steel", Name = "Steel-Edged Classic", Price = 140,
 			Blurb = "A sharp steel blade that scrapes right down to the pavement and throws far.",
 			HalfWidth = 0.3f, Length = 0.44f, WallHeight = 0.15f,
-			Capacity = 0.095f, MaxPush = 0.3f, EdgeBite = 0.035f, Throw = 1.18f, ChargeTime = 0.7f,
+			Capacity = 0.24f, MaxPush = 0.3f, EdgeBite = 0.035f, Throw = 1.18f, ChargeTime = 0.7f,
 			Blade = new Color(0.66f, 0.69f, 0.74f), Shaft = new Color(0.45f, 0.29f, 0.17f), SteelBlade = true,
 		},
 		new()
@@ -74,7 +74,7 @@ public static class Gear
 			Id = "sleigh", Name = "Sleigh Shovel", Price = 240,
 			Blurb = "A huge sled-like scoop that moves mountains. Heavy when full, and best for short throws.",
 			HalfWidth = 0.42f, Length = 0.6f, WallHeight = 0.22f,
-			Capacity = 0.24f, MaxPush = 0.5f, Throw = 0.62f, ChargeTime = 1.15f, Weight = 1.35f,
+			Capacity = 0.6f, MaxPush = 0.5f, Throw = 0.62f, ChargeTime = 1.15f, Weight = 1.35f,
 			Blade = new Color(0.93f, 0.55f, 0.18f), Shaft = new Color(0.92f, 0.8f, 0.35f),
 		},
 	};

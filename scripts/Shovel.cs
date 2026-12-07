@@ -569,7 +569,7 @@ public partial class Shovel : Node3D
 		ThrowStart(charge, side, out Vector3 start, out Vector3 baseVel);
 		Vector3 right = Player.FlatRight;
 		Vector3 across = new Vector3(-baseVel.Z, 0, baseVel.X).Normalized();
-		int pieces = Mathf.Clamp(Mathf.RoundToInt(vol / 0.014f), 3, 9);   // bigger loads break into more clumps
+		int pieces = Mathf.Clamp(Mathf.RoundToInt(vol / 0.016f), 3, 14);   // bigger loads break into more clumps
 		var parent = GetTree().CurrentScene;
 		for (int n = 0; n < pieces; n++)
 		{
@@ -605,7 +605,7 @@ public partial class Shovel : Node3D
 		float f = LoadFraction;
 		_loadMesh.Scale = new Vector3(
 			(0.8f + 0.15f * f) * Spec.HalfWidth / 0.25f,
-			(0.12f + 0.38f * f) * Spec.WallHeight / 0.15f,
+			(0.12f + 0.38f * f) * Spec.WallHeight / 0.15f * Mathf.Sqrt(Spec.Capacity / 0.07f),   // a big load heaps up high
 			(0.62f + 0.14f * f) * Spec.Length / 0.4f);
 	}
 
