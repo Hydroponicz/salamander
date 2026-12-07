@@ -5,8 +5,8 @@ namespace SnowDay;
 /// <summary>
 /// The first-person shovel. It is a life-size model held in front of the camera, and the snow
 /// only reacts where that model actually is: every physics tick the underside of the scoop is
-/// tested against the snow, and only snow above the blade is cut away. Hold the button to lower
-/// the shovel into a working pose (your arms reach down a little to set it on the ground); look
+/// tested against the snow, and only snow above the blade is cut away. The snow is only touched
+/// while the button is held, which also lowers the shovel into a working pose (your arms reach down a little to set it on the ground); look
 /// up, let go or toss, and the blade lifts clear.
 /// </summary>
 public partial class Shovel : Node3D
@@ -178,6 +178,16 @@ public partial class Shovel : Node3D
 		Vector3 across = blade.Basis.X.Normalized();
 		Vector3 back = blade.Basis.Z.Normalized();
 		Vector3 mid = blade * new Vector3(0, ScoopBottomY, ScoopMidZ);
+
+		// The shovel only works the snow while the button is held. Otherwise it passes over or
+		// through snow without disturbing it (we still remember where it was, so the first tick
+		// of a stroke knows which way the blade is moving).
+		if (!Scraping)
+		{
+			_lastFrame = new SnowField.BladeFrame { Center = mid, Up = up, Across = across, Back = back };
+			LiftOff();
+			return 0f;
+		}
 		Vector3 front = blade * new Vector3(0, ScoopBottomY, ScoopFrontZ);
 		Vector3 forward = new Vector3(-back.X, 0, -back.Z).Normalized();
 		Vector3 right = new Vector3(-forward.Z, 0, forward.X);

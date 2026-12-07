@@ -33,7 +33,8 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
 
 - **Deformable snow.** The yard is a 10 cm heightfield of snow, rendered as chunked meshes
   that rebuild only where you dig. Cut edges stay crisp.
-- **A real shovel.** The shovel you see is the one that touches the snow. Snow only reacts where
+- **A real shovel.** The shovel you see is the one that touches the snow, and it only touches
+  the snow while you hold the shovel button. Snow only reacts where
   the underside of the scoop actually passes through it. Hold the button to lower the shovel, then
   look down at your work (about 35° or more) to set the blade on the ground. Look a little higher to
   skim just the top layer, or look ahead to lift it clear. The blade rests on the pavement and lawn
