@@ -181,7 +181,7 @@ public partial class Catalog : Control
 		blurb.CustomMinimumSize = new Vector2(500, 0);
 		body.AddChild(blurb);
 		var stats = Hud.MakeLabel(
-			$"Width {Pips(s.HalfWidth, 0.22f, 0.44f)}    Scoop {Pips(s.Capacity, 0.03f, 0.16f)}    "
+			$"Width {Pips(s.HalfWidth, 0.22f, 0.44f)}    Scoop {Pips(s.Capacity, 0.05f, 0.24f)}    "
 			+ $"Push {Pips(s.MaxPush, 0.2f, 0.5f)}    Throw {Pips(s.Throw / s.ChargeTime, 0.5f, 1.7f)}", 14, new Color(Ink, 0.85f));
 		body.AddChild(stats);
 		return card;

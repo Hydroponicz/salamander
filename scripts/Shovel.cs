@@ -569,7 +569,7 @@ public partial class Shovel : Node3D
 		ThrowStart(charge, side, out Vector3 start, out Vector3 baseVel);
 		Vector3 right = Player.FlatRight;
 		Vector3 across = new Vector3(-baseVel.Z, 0, baseVel.X).Normalized();
-		int pieces = vol > 0.02f ? 5 : 3;
+		int pieces = Mathf.Clamp(Mathf.RoundToInt(vol / 0.014f), 3, 9);   // bigger loads break into more clumps
 		var parent = GetTree().CurrentScene;
 		for (int n = 0; n < pieces; n++)
 		{
