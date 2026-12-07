@@ -15,7 +15,7 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 | Look | Mouse | Right stick |
 | Lower the shovel | Hold left mouse | Hold RT (or LB) |
 | Throw the load | Hold right mouse, Space or E, then let go | Hold A or RB, then let go |
-| Throw to the side | Hold A or D while winding up (you stay put) | Left stick left/right while winding up (you stay put) |
+| Throw to the side | Hold A or D while winding up | Left stick left/right while winding up |
 | Music on/off | M | Y |
 | New snowfall | N | Back / View |
 | Volume down / up | - / + | D-pad down / up |
@@ -51,7 +51,8 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
   the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
   it stays where it is and settles.
 - **Throw.** Hold the throw button to wind up: a tap flicks snow just aside, a full wind-up
-  flings it across the yard. Steer left or right while winding up to throw over that shoulder.
+  flings it across the yard. You plant your feet while winding up; steer left or right to throw
+  over that shoulder.
   With snow in the scoop, a faint dotted arc and a ring show where it will land. Thrown snow
   lands as a soft mound, and loose snow settles to a natural angle of repose.
 - **Working blade.** While the shovel button is held, your arms set the blade down on the
