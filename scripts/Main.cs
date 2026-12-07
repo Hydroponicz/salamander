@@ -42,12 +42,18 @@ public partial class Main : Node3D
 		_hud = new Hud { Name = "Hud" };
 		AddChild(_hud);
 		_hud.SetPaused(true);
+		GameState.Playing = false;
+		Input.Singleton.JoyConnectionChanged += OnJoyConnectionChanged;
+		if (Input.GetConnectedJoypads().Count > 0) SetControllerMode(true);
 
 		DebugTools.Attach(this, _player, _field, _hud);
 	}
 
+	const int AllDevices = -1;
+
 	static void SetupInput()
 	{
+		// Keyboard and mouse.
 		AddKeys("move_forward", Key.W, Key.Up);
 		AddKeys("move_back", Key.S, Key.Down);
 		AddKeys("move_left", Key.A, Key.Left);
@@ -58,18 +64,57 @@ public partial class Main : Node3D
 		AddKeys("pause", Key.Escape);
 		AddMouse("scrape", MouseButton.Left);
 		AddMouse("toss", MouseButton.Right);
+
+		// Gamepad (any connected controller).
+		AddAxis("move_left", JoyAxis.LeftX, -1f);
+		AddAxis("move_right", JoyAxis.LeftX, 1f);
+		AddAxis("move_forward", JoyAxis.LeftY, -1f);
+		AddAxis("move_back", JoyAxis.LeftY, 1f);
+		AddAxis("look_left", JoyAxis.RightX, -1f);
+		AddAxis("look_right", JoyAxis.RightX, 1f);
+		AddAxis("look_up", JoyAxis.RightY, -1f);
+		AddAxis("look_down", JoyAxis.RightY, 1f);
+		AddAxis("scrape", JoyAxis.TriggerRight, 1f);
+		AddButtons("scrape", JoyButton.LeftShoulder);
+		AddButtons("toss", JoyButton.A, JoyButton.RightShoulder);
+		AddButtons("toggle_music", JoyButton.Y);
+		AddButtons("new_snowfall", JoyButton.Back);
+		AddButtons("pause", JoyButton.Start);
+
+		foreach (var a in new[] { "move_left", "move_right", "move_forward", "move_back" })
+			InputMap.ActionSetDeadzone(a, 0.2f);
+		foreach (var a in new[] { "look_left", "look_right", "look_up", "look_down" })
+			InputMap.ActionSetDeadzone(a, 0.15f);
+		InputMap.ActionSetDeadzone("scrape", 0.25f);
+	}
+
+	static void Ensure(string action)
+	{
+		if (!InputMap.HasAction(action)) InputMap.AddAction(action);
 	}
 
 	static void AddKeys(string action, params Key[] keys)
 	{
-		if (!InputMap.HasAction(action)) InputMap.AddAction(action);
+		Ensure(action);
 		foreach (var k in keys) InputMap.ActionAddEvent(action, new InputEventKey { PhysicalKeycode = k });
 	}
 
 	static void AddMouse(string action, MouseButton button)
 	{
-		if (!InputMap.HasAction(action)) InputMap.AddAction(action);
+		Ensure(action);
 		InputMap.ActionAddEvent(action, new InputEventMouseButton { ButtonIndex = button });
+	}
+
+	static void AddButtons(string action, params JoyButton[] buttons)
+	{
+		Ensure(action);
+		foreach (var b in buttons) InputMap.ActionAddEvent(action, new InputEventJoypadButton { ButtonIndex = b, Device = AllDevices });
+	}
+
+	static void AddAxis(string action, JoyAxis axis, float direction)
+	{
+		Ensure(action);
+		InputMap.ActionAddEvent(action, new InputEventJoypadMotion { Axis = axis, AxisValue = direction, Device = AllDevices });
 	}
 
 	void SetupEnvironment()
@@ -123,19 +168,71 @@ public partial class Main : Node3D
 		AddChild(sun);
 	}
 
+	/// <summary>Notice which kind of device the player is using, so hints and rumble can follow.</summary>
+	public override void _Input(InputEvent e)
+	{
+		bool pad = e is InputEventJoypadButton { Pressed: true }
+			|| (e is InputEventJoypadMotion m && Mathf.Abs(m.AxisValue) > 0.4f);
+		bool desk = e is InputEventKey { Pressed: true }
+			|| e is InputEventMouseButton { Pressed: true }
+			|| (e is InputEventMouseMotion mm && mm.Relative.LengthSquared() > 9f);
+
+		if (pad) GameState.ControllerDevice = e.Device;
+		if (pad && !GameState.UsingController) SetControllerMode(true);
+		else if (desk && GameState.UsingController) SetControllerMode(false);
+	}
+
+	void SetControllerMode(bool controller)
+	{
+		GameState.UsingController = controller;
+		_hud.SetControllerMode(controller);
+	}
+
+	void Resume()
+	{
+		GameState.Playing = true;
+		Input.MouseMode = Input.MouseModeEnum.Captured;
+		_hud.SetPaused(false);
+		_hud.FadeHint();
+		_player.Shovel.Hold(0.3f); // don't toss with the button that just un-paused
+	}
+
+	void Pause()
+	{
+		GameState.Playing = false;
+		Input.MouseMode = Input.MouseModeEnum.Visible;
+		_hud.SetPaused(true);
+		Input.StopJoyVibration(GameState.ControllerDevice);
+	}
+
+	public override void _Notification(int what)
+	{
+		if (what == NotificationApplicationFocusOut && GameState.Playing) Pause();
+	}
+
+	void OnJoyConnectionChanged(long device, bool connected)
+	{
+		if (!connected && GameState.Playing && GameState.UsingController) Pause();
+	}
+
 	public override void _UnhandledInput(InputEvent e)
 	{
-		if (e.IsActionPressed("pause") && Input.MouseMode == Input.MouseModeEnum.Captured)
+		if (!GameState.Playing)
 		{
-			Input.MouseMode = Input.MouseModeEnum.Visible;
-			_hud.SetPaused(true);
-			GetViewport().SetInputAsHandled();
+			bool click = e is InputEventMouseButton { Pressed: true };
+			bool padGo = e is InputEventJoypadButton { Pressed: true } jb
+				&& (jb.ButtonIndex == JoyButton.A || jb.ButtonIndex == JoyButton.Start);
+			if (click || padGo)
+			{
+				Resume();
+				GetViewport().SetInputAsHandled();
+			}
+			return;
 		}
-		else if (e is InputEventMouseButton { Pressed: true } && Input.MouseMode != Input.MouseModeEnum.Captured)
+
+		if (e.IsActionPressed("pause"))
 		{
-			Input.MouseMode = Input.MouseModeEnum.Captured;
-			_hud.SetPaused(false);
-			_hud.FadeHint();
+			Pause();
 			GetViewport().SetInputAsHandled();
 		}
 		else if (e.IsActionPressed("toggle_music"))

@@ -38,6 +38,7 @@ public partial class Shovel : Node3D
 	float _intensity;
 	Vector2 _sway;
 	float _jiggleT;
+	float _rumbleTimer;
 	readonly RandomNumberGenerator _rng = new();
 
 	public override void _Ready()
@@ -123,6 +124,14 @@ public partial class Shovel : Node3D
 
 		if (Player.InputEnabled && Input.IsActionJustPressed("toss") && _cooldown <= 0f)
 			Toss();
+
+		// Soft haptics on a gamepad: a gentle grainy hum while the blade bites into snow.
+		_rumbleTimer -= dt;
+		if (GameState.UsingController && Player.InputEnabled && _intensity > 0.05f && _rumbleTimer <= 0f)
+		{
+			_rumbleTimer = 0.09f;
+			Rumble(0.08f + 0.3f * _intensity, 0.1f * _intensity + 0.15f * LoadFraction * _intensity, 0.12f);
+		}
 	}
 
 	/// <summary>
@@ -148,6 +157,15 @@ public partial class Shovel : Node3D
 		return feet + offset;
 	}
 
+	/// <summary>Ignore toss presses for a moment (e.g. the button that just un-paused).</summary>
+	public void Hold(float seconds) => _cooldown = Mathf.Max(_cooldown, seconds);
+
+	static void Rumble(float weak, float strong, float seconds)
+	{
+		if (!GameState.UsingController) return;
+		Input.StartJoyVibration(GameState.ControllerDevice, Mathf.Clamp(weak, 0f, 1f), Mathf.Clamp(strong, 0f, 1f), seconds);
+	}
+
 	public void DebugToss(float volume)
 	{
 		Load = volume;
@@ -161,6 +179,7 @@ public partial class Shovel : Node3D
 		float vol = Load;
 		Load = 0f;
 		Audio?.PlayWhoosh(vol > 0.001f ? 1f : 0.5f);
+		Rumble(0.25f, vol > 0.001f ? 0.35f + 0.4f * Mathf.Clamp(vol / Capacity, 0f, 1f) : 0.1f, 0.14f);
 		if (vol <= 0.001f) return;
 
 		Vector3 fwd = Player.FlatForward;

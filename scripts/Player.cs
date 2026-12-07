@@ -12,7 +12,11 @@ public partial class Player : CharacterBody3D
 	public Shovel Shovel { get; private set; }
 	public float MouseSensitivity = 0.0022f;
 
-	public bool InputEnabled => Input.MouseMode == Input.MouseModeEnum.Captured;
+	public bool InputEnabled => GameState.Playing;
+
+	/// <summary>Right-stick look speed in radians per second at full tilt.</summary>
+	public float StickLookSpeed = 3.0f;
+	public bool InvertStickY;
 	public Vector3 FlatForward => new(-Mathf.Sin(_yaw), 0f, -Mathf.Cos(_yaw));
 	public Vector3 FlatRight => new(Mathf.Cos(_yaw), 0f, -Mathf.Sin(_yaw));
 	public float Pitch => _pitch;
@@ -64,6 +68,23 @@ public partial class Player : CharacterBody3D
 			_head.Rotation = new Vector3(_pitch, 0, 0);
 			Shovel.AddSway(mm.Relative);
 		}
+	}
+
+	public override void _Process(double delta)
+	{
+		if (!InputEnabled) return;
+		Vector2 look = Input.GetVector("look_left", "look_right", "look_up", "look_down");
+		if (look == Vector2.Zero) return;
+		// Ease-in curve: fine aim near the centre, quick turns at full tilt.
+		look *= look.Length();
+		if (InvertStickY) look.Y = -look.Y;
+		float dt = (float)delta;
+		Vector2 radians = new(look.X * StickLookSpeed * dt, look.Y * StickLookSpeed * 0.7f * dt);
+		_yaw -= radians.X;
+		_pitch = Mathf.Clamp(_pitch - radians.Y, Mathf.DegToRad(-80f), Mathf.DegToRad(75f));
+		Rotation = new Vector3(0, _yaw, 0);
+		_head.Rotation = new Vector3(_pitch, 0, 0);
+		Shovel.AddSway(radians / MouseSensitivity);
 	}
 
 	public override void _PhysicsProcess(double delta)

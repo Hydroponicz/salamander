@@ -14,7 +14,7 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title;
+	bool _demo, _scrape, _toss, _title, _pad;
 	int _frame;
 
 	public static void Attach(Node parent, Player player, SnowField field, Hud hud)
@@ -30,6 +30,7 @@ public partial class DebugTools : Node
 			else if (a == "--scrape") tools._scrape = true;
 			else if (a == "--toss") tools._toss = true;
 			else if (a == "--title") tools._title = true;
+			else if (a == "--pad") tools._pad = true;
 			else if (a.StartsWith("--pose="))
 			{
 				var v = a.Substring(7).Split(',');
@@ -51,6 +52,7 @@ public partial class DebugTools : Node
 			if (_scrape) _player.Shovel.ForceScrape = true;
 			if (_demo) Demo();
 		}
+		if (_pad) SimulatePad();
 		if (_toss && _frame % 40 == 20) _player.Shovel.DebugToss(Shovel.Capacity);
 		if (_shot != null && _frame == _shotFrame)
 		{
@@ -60,6 +62,32 @@ public partial class DebugTools : Node
 			GetTree().Quit();
 		}
 	}
+
+	/// <summary>
+	/// Feed fake gamepad events through Godot's input pipeline: press A to start, then walk
+	/// forward with the left stick, turn a little with the right stick and hold RT to scrape.
+	/// </summary>
+	void SimulatePad()
+	{
+		if (_frame == 5) Press(JoyButton.A, true);
+		if (_frame == 6) Press(JoyButton.A, false);
+		if (_frame == 10)
+		{
+			Axis(JoyAxis.LeftY, -1f);
+			Axis(JoyAxis.TriggerRight, 1f);
+			Axis(JoyAxis.RightX, 0.35f);
+		}
+		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
+		if (_shot != null && _frame == _shotFrame - 10) Axis(JoyAxis.LeftY, 0f);
+		if (_frame % 30 == 0)
+			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1}");
+	}
+
+	static void Press(JoyButton b, bool down) =>
+		Input.ParseInputEvent(new InputEventJoypadButton { ButtonIndex = b, Pressed = down, Device = 0 });
+
+	static void Axis(JoyAxis a, float v) =>
+		Input.ParseInputEvent(new InputEventJoypadMotion { Axis = a, AxisValue = v, Device = 0 });
 
 	/// <summary>Shovel part of the driveway and throw the snow onto the lawn.</summary>
 	void Demo()

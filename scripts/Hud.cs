@@ -13,6 +13,13 @@ public partial class Hud : CanvasLayer
 	Control _pause;
 	ColorRect _fade;
 	Tween _messageTween;
+	Tween _hintTween;
+	Label _sub;
+	Label _goal;
+	bool _controller;
+
+	const string KeyboardHint = "WASD walk   ·   hold Left Mouse to scrape   ·   Right Mouse to toss   ·   M music   ·   Esc pause";
+	const string ControllerHint = "Left stick walk   ·   Right stick look   ·   hold RT to scrape   ·   A / RB to toss   ·   Y music   ·   Start pause";
 
 	static readonly Color Ink = new(0.97f, 0.97f, 1f);
 	static readonly Color Accent = new(1f, 0.78f, 0.5f);
@@ -49,7 +56,7 @@ public partial class Hud : CanvasLayer
 		col.AddChild(shovelRow);
 
 		// Controls hint, bottom centre.
-		_hint = MakeLabel("WASD walk   ·   hold Left Mouse to scrape   ·   Right Mouse to toss   ·   M music   ·   Esc pause", 16, new Color(Ink, 0.85f));
+		_hint = MakeLabel(KeyboardHint, 16, new Color(Ink, 0.85f));
 		_hint.HorizontalAlignment = HorizontalAlignment.Center;
 		_hint.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom);
 		_hint.GrowHorizontal = Control.GrowDirection.Both;
@@ -78,13 +85,16 @@ public partial class Hud : CanvasLayer
 		var title = MakeLabel("Snow Day", 54, Ink);
 		title.HorizontalAlignment = HorizontalAlignment.Center;
 		pauseBox.AddChild(title);
-		var sub = MakeLabel("Click to step outside", 22, Accent);
+		_sub = MakeLabel("Click to step outside", 22, Accent);
+		var sub = _sub;
 		sub.HorizontalAlignment = HorizontalAlignment.Center;
 		pauseBox.AddChild(sub);
-		var keys = MakeLabel("Clear the driveway, the front walk and the sidewalk.\nToss the snow onto the lawn.  N starts a fresh snowfall.", 17, new Color(Ink, 0.8f));
+		var keys = _goal = MakeLabel("", 17, new Color(Ink, 0.8f));
 		keys.HorizontalAlignment = HorizontalAlignment.Center;
 		pauseBox.AddChild(keys);
 		root.AddChild(_pause);
+
+		SetControllerMode(GameState.UsingController);
 
 		// Full-screen fade for new snowfalls.
 		_fade = new ColorRect { Color = new Color(0.94f, 0.96f, 1f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -105,9 +115,24 @@ public partial class Hud : CanvasLayer
 
 	public void FadeHint()
 	{
-		var t = CreateTween();
-		t.TweenInterval(12.0);
-		t.TweenProperty(_hint, "modulate:a", 0.0f, 2.5);
+		_hintTween?.Kill();
+		_hint.Modulate = Colors.White;
+		_hintTween = CreateTween();
+		_hintTween.TweenInterval(12.0);
+		_hintTween.TweenProperty(_hint, "modulate:a", 0.0f, 2.5);
+	}
+
+	/// <summary>Swap the on-screen prompts between keyboard/mouse and gamepad wording.</summary>
+	public void SetControllerMode(bool controller)
+	{
+		bool changed = controller != _controller;
+		_controller = controller;
+		if (_hint == null) return;
+		_hint.Text = controller ? ControllerHint : KeyboardHint;
+		_sub.Text = controller ? "Press A to step outside" : "Click to step outside";
+		_goal.Text = "Clear the driveway, the front walk and the sidewalk.\nToss the snow onto the lawn.  "
+			+ (controller ? "Back / View starts a fresh snowfall." : "N starts a fresh snowfall.");
+		if (changed && !_pause.Visible) FadeHint(); // show the new prompts briefly
 	}
 
 	public void ShowMessage(string text, float hold = 4f)

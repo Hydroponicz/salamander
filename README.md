@@ -9,15 +9,21 @@ sidewalk, and toss the snow onto the lawn. Take your time.
 
 ## Controls
 
-| Action | Input |
-| --- | --- |
-| Walk | WASD / arrow keys |
-| Look | Mouse |
-| Scrape (lower the blade) | Hold left mouse |
-| Toss the load | Right mouse, Space or E |
-| Music on/off | M |
-| New snowfall | N |
-| Pause | Esc (click to resume) |
+| Action | Keyboard & mouse | Controller |
+| --- | --- | --- |
+| Walk | WASD / arrow keys | Left stick |
+| Look | Mouse | Right stick |
+| Scrape (lower the blade) | Hold left mouse | Hold RT (or LB) |
+| Toss the load | Right mouse, Space or E | A or RB |
+| Music on/off | M | Y |
+| New snowfall | N | Back / View |
+| Pause | Esc | Start |
+| Start / resume | Click | A or Start |
+
+Any Xbox, PlayStation or Switch Pro controller that Godot recognises works; the button names
+above use the Xbox layout. On-screen prompts switch automatically to whatever you last
+touched. Controllers rumble softly while you scrape and when you toss. The game pauses if the
+window loses focus or the controller disconnects.
 
 ## How it plays
 
@@ -56,7 +62,8 @@ scripts/SnowClump.cs     Thrown snow projectiles
 scripts/WorldBuilder.cs  House, neighbours, trees, fences, props
 scripts/Effects.cs       Snowfall, chimney smoke, powder puffs
 scripts/Ambience.cs      Procedural audio
-scripts/Hud.cs           Minimal UI
+scripts/Hud.cs           Minimal UI (prompts adapt to keyboard or controller)
+scripts/GameState.cs     Playing/paused state and the active input device
 scripts/DebugTools.cs    Command-line helpers for screenshots/testing
 ```
 
@@ -69,7 +76,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--pad` (simulated gamepad input), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 
