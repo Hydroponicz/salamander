@@ -45,6 +45,11 @@ public partial class Shovel : Node3D
 	static readonly Vector3 ScrapePos = new(0.20f, -0.42f, -0.30f);
 	static readonly Vector3 ScrapeRot = new(Mathf.DegToRad(-14f), Mathf.DegToRad(3f), Mathf.DegToRad(-2f));
 
+	// Two copies of the shovel's frame: _body is where the shovel really is (steady, used for all
+	// collision with snow and objects), _pivot is what you see, which adds sway, walking bob and a
+	// little rumble on top. Keeping those cosmetic wobbles out of the physics stops the blade from
+	// re-cutting and disturbing the snow it is already resting in.
+	Node3D _body, _bodyBlade;
 	Node3D _pivot;
 	Node3D _blade;
 	MeshInstance3D _loadMesh;
@@ -68,11 +73,17 @@ public partial class Shovel : Node3D
 	/// <summary>True while the blade is touching snow or resting on the ground.</summary>
 	public bool InContact { get; private set; }
 
+	/// <summary>Running totals (m³) of where cut snow went: handy for tuning and debugging.</summary>
+	public float StatScooped, StatShoved, StatPressed;
+
 	// Pushed pile: written into the snow field as a berm ahead of the blade (see SnowField.StampBerm).
 	Vector3 _lastFront;
 	bool _lastFrontValid;
 	Vector3 _stampOrigin, _stampForward;
 	SnowField.BladeFrame? _lastFrame;   // where the scoop was last tick, to tell how snow got in
+	float _shoveVolume, _shoveTimer;
+	Vector2 _shoveDir;
+	Vector3 _shoveMid, _shoveForward, _shoveRight;
 	readonly RandomNumberGenerator _rng = new();
 
 	public override void _Ready()
@@ -80,6 +91,10 @@ public partial class Shovel : Node3D
 		_rng.Randomize();
 		_pivot = new Node3D();
 		AddChild(_pivot);
+		_body = new Node3D();
+		AddChild(_body);
+		_bodyBlade = new Node3D { Position = new Vector3(0, 0, -ShaftLength), Rotation = new Vector3(Mathf.DegToRad(26f), 0, 0) };
+		_body.AddChild(_bodyBlade);
 
 		var wood = new StandardMaterial3D { AlbedoColor = new Color(0.62f, 0.42f, 0.24f), Roughness = 0.65f };
 		var grip = new StandardMaterial3D { AlbedoColor = new Color(0.12f, 0.12f, 0.13f), Roughness = 0.5f };
@@ -140,9 +155,11 @@ public partial class Shovel : Node3D
 
 		bool want = (ForceScrape || (Player.InputEnabled && Input.IsActionPressed("scrape"))) && _tossT >= 1f;
 		Scraping = want;
-		_scrapeBlend = Mathf.MoveToward(_scrapeBlend, want ? 1f : 0f, dt * 6f);
+		_scrapeBlend = Mathf.MoveToward(_scrapeBlend, want ? 1f : 0f, dt * 9f);
 
+		PlaceBody();
 		KeepBladeOutOfObjects();
+		PlaceBody();
 		float target = CollideWithSnow(dt);
 		_intensity = Mathf.Lerp(_intensity, target, 1f - Mathf.Exp(-14f * dt));
 		Audio?.SetScrape(_intensity);
@@ -166,7 +183,7 @@ public partial class Shovel : Node3D
 	float CollideWithSnow(float dt)
 	{
 		// Mid-toss the blade is up in the air and flipping: it touches nothing.
-		var blade = _blade.GlobalTransform;
+		var blade = _bodyBlade.GlobalTransform;
 		Vector3 up = blade.Basis.Y.Normalized();
 		if (_tossT < 1f || up.Y < 0.3f)
 		{
@@ -198,16 +215,18 @@ public partial class Shovel : Node3D
 		Field.Unstamp();
 		var frame = new SnowField.BladeFrame { Center = mid, Up = up, Across = across, Back = back };
 		float moved = Field.CutUnderBlade(mid, up, across, back, ScoopHalfWidth,
-			ScoopFrontZ - ScoopMidZ, ScoopBackZ - ScoopMidZ, EdgeBite, _lastFrame, out float scooped);
+			ScoopFrontZ - ScoopMidZ, ScoopBackZ - ScoopMidZ, EdgeBite, _lastFrame, out float scooped, out float pressed);
 		Vector3 motion = _lastFrame is SnowField.BladeFrame last ? mid - last.Center : Vector3.Zero;
 		_lastFrame = frame;
 		InContact = moved > 0f || lowest <= ground + 0.03f;
 
 		// Only snow that came in over the front edge ends up in the scoop. Snow the blade was
-		// pressed down onto, or bumped with a side or the back, gets shoved out of the way.
-		float shoved = moved - scooped;
-		if (shoved > 1e-6f)
-			ShoveAside(shoved, mid, forward, right, motion);
+		// set down onto packs flat under it; snow bumped with a side or the back is shoved along.
+		float shoved = Mathf.Max(0f, moved - scooped - pressed);
+		StatScooped += scooped;
+		StatShoved += shoved;
+		StatPressed += pressed;
+		ShoveAside(shoved, mid, forward, right, motion, dt);
 
 		if (!InContact)
 		{
@@ -261,7 +280,7 @@ public partial class Shovel : Node3D
 
 	void KeepBladeOutOfObjects()
 	{
-		var blade = _blade.GlobalTransform;
+		var blade = _bodyBlade.GlobalTransform;
 		if (ScoopOverlaps(blade))
 		{
 			_retract = Mathf.Min(MaxRetract, _retract + RetractStep);
@@ -278,28 +297,42 @@ public partial class Shovel : Node3D
 	/// Put snow the blade displaced (rather than scooped) back down just outside the scoop:
 	/// beside it when pressed straight down, or on the side it was moving toward.
 	/// </summary>
-	void ShoveAside(float volume, Vector3 mid, Vector3 forward, Vector3 right, Vector3 motion)
+	void ShoveAside(float volume, Vector3 mid, Vector3 forward, Vector3 right, Vector3 motion, float dt)
 	{
-		Vector3 center = new(mid.X, 0, mid.Z);
-		float halfLength = (ScoopBackZ - ScoopFrontZ) * 0.5f;
+		// Collected over a few ticks and laid down as one soft mound, so a sideways sweep leaves
+		// a smooth ridge instead of a scatter of tiny lumps.
 		Vector2 m = new(motion.X, motion.Z);
-		if (m.Length() < 0.004f)
+		if (volume > 0f)
 		{
-			// Pressed straight down: squeezed out both sides.
-			float side = ScoopHalfWidth + 0.16f;
-			Field.Deposit(center + right * side, volume * 0.5f, 0.12f);
-			Field.Deposit(center - right * side, volume * 0.5f, 0.12f);
-			return;
+			_shoveVolume += volume;
+			_shoveDir += m.Normalized() * volume;
+			_shoveMid = new Vector3(mid.X, 0, mid.Z);
+			_shoveForward = forward;
+			_shoveRight = right;
 		}
-		// Moving sideways or backwards: the snow is shoved along ahead of the wall that hit it.
-		Vector3 dir = new Vector3(m.X, 0, m.Y).Normalized();
-		float along = Mathf.Abs(dir.Dot(right)) * (ScoopHalfWidth + 0.16f) + Mathf.Abs(dir.Dot(forward)) * (halfLength + 0.16f);
-		Field.Deposit(center + dir * along, volume, 0.12f);
+		_shoveTimer += dt;
+		if (_shoveVolume <= 0f || (_shoveVolume < 0.003f && _shoveTimer < 0.15f)) return;
+		FlushShove();
+	}
+
+	void FlushShove()
+	{
+		_shoveTimer = 0f;
+		if (_shoveVolume <= 1e-6f) { _shoveVolume = 0f; return; }
+		float halfLength = (ScoopBackZ - ScoopFrontZ) * 0.5f;
+		Vector2 m = _shoveDir;
+		Vector3 dir = m.Length() > 1e-6f ? new Vector3(m.X, 0, m.Y).Normalized() : _shoveRight;
+		float along = Mathf.Abs(dir.Dot(_shoveRight)) * (ScoopHalfWidth + 0.14f)
+			+ Mathf.Abs(dir.Dot(_shoveForward)) * (halfLength + 0.14f);
+		Field.Deposit(_shoveMid + dir * along, _shoveVolume, 0.16f);
+		_shoveVolume = 0f;
+		_shoveDir = Vector2.Zero;
 	}
 
 	/// <summary>The blade has left the snow: whatever it was pushing stays where it is.</summary>
 	void LiftOff()
 	{
+		FlushShove();
 		InContact = false;
 		_lastFrontValid = false;
 		if (Push > 0f)
@@ -359,7 +392,7 @@ public partial class Shovel : Node3D
 		Vector3 fwd = Player.FlatForward;
 		Vector3 right = Player.FlatRight;
 		float ang = Mathf.Clamp(Mathf.DegToRad(36f) + Player.Pitch * 0.6f, Mathf.DegToRad(12f), Mathf.DegToRad(70f));
-		Vector3 start = _blade.GlobalPosition + fwd * 0.2f + Vector3.Up * 0.25f;
+		Vector3 start = _bodyBlade.GlobalPosition + fwd * 0.2f + Vector3.Up * 0.25f;
 		int pieces = vol > 0.02f ? 5 : 3;
 		var parent = GetTree().CurrentScene;
 		for (int n = 0; n < pieces; n++)
@@ -393,45 +426,73 @@ public partial class Shovel : Node3D
 		_loadMesh.Scale = new Vector3(0.8f + 0.15f * f, 0.12f + 0.38f * f, 0.62f + 0.14f * f);
 	}
 
-	void Apply(float dt)
+	/// <summary>Where the shovel really is: the working pose with no cosmetic wobble.</summary>
+	void PlaceBody()
 	{
 		float b = Mathf.SmoothStep(0f, 1f, _scrapeBlend);
 		Vector3 pos = IdlePos.Lerp(ScrapePos, b);
 		Vector3 rot = IdleRot.Lerp(ScrapeRot, b);
 
 		// Toss: a quick upward flick that eases back down.
-		float t = _tossT;
-		float flick = t < 0.25f ? Mathf.SmoothStep(0f, 1f, t / 0.25f) : 1f - Mathf.SmoothStep(0f, 1f, (t - 0.25f) / 0.75f);
+		float flick = Flick;
 		pos += new Vector3(-0.05f, 0.16f, -0.12f) * flick;
 		rot += new Vector3(Mathf.DegToRad(48f), Mathf.DegToRad(-6f), Mathf.DegToRad(8f)) * flick;
 
-		// Weight, sway and walking bob.
+		// A full scoop sags a little; pulled back toward you if the blade would go into something.
 		pos.Y -= 0.04f * LoadFraction;
-		pos += new Vector3(-_sway.X, _sway.Y, 0f);
-		rot += new Vector3(_sway.Y * 0.6f, -_sway.X * 0.8f, 0f);
-		if (Player != null)
-		{
-			pos.Y += Mathf.Sin(Player.BobPhase * 2f) * 0.008f * Player.BobAmount;
-			pos.X += Mathf.Cos(Player.BobPhase) * 0.008f * Player.BobAmount;
-		}
-
-		// Pulled back toward you if the blade would otherwise go into something solid.
 		pos += new Vector3(0, 0.3f, 1f) * _retract;
 
-		// A little rumble while the blade bites into snow.
-		float j = _intensity * 0.004f;
-		pos += new Vector3(Mathf.Sin(_jiggleT * 71f) * j, Mathf.Sin(_jiggleT * 53f + 1f) * j, 0f);
+		_body.Position = pos;
+		_body.Rotation = rot;
+		if (Player?.Camera == null || Field == null) return;
 
-		_pivot.Position = pos;
-		_pivot.Rotation = rot;
+		// Your hands keep a working blade steady on the ground while your head bobs as you walk.
+		Basis toLocal = Player.Camera.GlobalBasis.Inverse();
+		_body.Position -= toLocal * (Player.GlobalBasis * Player.HeadBob) * b;
 
 		// Your arms lower the working blade to meet the ground (within reach), and the blade can
 		// never sink into the ground. Snow is soft, so the blade goes through that instead.
-		if (Player?.Camera == null || Field == null) return;
-		float lowest = LowestScoopPoint(_blade.GlobalTransform, out Vector3 lowPoint);
+		float lowest = LowestScoopPoint(_bodyBlade.GlobalTransform, out Vector3 lowPoint);
 		float gap = lowest - (Field.GroundHeight(lowPoint) + 0.004f);
 		float down = gap < 0f ? gap : Mathf.Min(gap, ArmReach * b * (1f - flick));
 		if (Mathf.Abs(down) > 1e-5f)
-			_pivot.Position += Player.Camera.GlobalBasis.Inverse() * (Vector3.Down * down);
+			_body.Position += toLocal * (Vector3.Down * down);
+	}
+
+	float Flick
+	{
+		get
+		{
+			float t = _tossT;
+			return t < 0.25f ? Mathf.SmoothStep(0f, 1f, t / 0.25f) : 1f - Mathf.SmoothStep(0f, 1f, (t - 0.25f) / 0.75f);
+		}
+	}
+
+	/// <summary>What you see: the real shovel plus sway, a little walking bob and scrape rumble.</summary>
+	void Apply(float dt)
+	{
+		PlaceBody();
+		float b = Mathf.SmoothStep(0f, 1f, _scrapeBlend);
+		float loose = 1f - 0.7f * b;   // a working blade is braced against the ground and moves less
+		Vector3 pos = _body.Position;
+		Vector3 rot = _body.Rotation;
+		pos += new Vector3(-_sway.X, _sway.Y, 0f) * loose;
+		rot += new Vector3(_sway.Y * 0.6f, -_sway.X * 0.8f, 0f) * loose;
+		if (Player != null)
+		{
+			pos.Y += Mathf.Sin(Player.BobPhase * 2f) * 0.008f * Player.BobAmount * loose;
+			pos.X += Mathf.Cos(Player.BobPhase) * 0.008f * Player.BobAmount * loose;
+		}
+		float j = _intensity * 0.0025f;
+		pos += new Vector3(Mathf.Sin(_jiggleT * 71f) * j, Mathf.Sin(_jiggleT * 53f + 1f) * j, 0f);
+		_pivot.Position = pos;
+		_pivot.Rotation = rot;
+
+		// The wobble must never show the blade poking into the ground.
+		if (Player?.Camera == null || Field == null) return;
+		float lowest = LowestScoopPoint(_blade.GlobalTransform, out Vector3 lowPoint);
+		float gap = lowest - (Field.GroundHeight(lowPoint) + 0.002f);
+		if (gap < 0f)
+			_pivot.Position += Player.Camera.GlobalBasis.Inverse() * (Vector3.Up * -gap);
 	}
 }

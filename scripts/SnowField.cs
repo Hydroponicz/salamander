@@ -245,9 +245,9 @@ public partial class SnowField : Node3D
 	/// </summary>
 	public float CutUnderBlade(Vector3 center, Vector3 up, Vector3 across, Vector3 back,
 		float halfWidth, float backMin, float backMax, float bite,
-		BladeFrame? previous, out float scooped)
+		BladeFrame? previous, out float scooped, out float pressed)
 	{
-		scooped = 0f;
+		scooped = pressed = 0f;
 		if (up.Y < 0.2f) return 0f;
 		float reach = halfWidth + Mathf.Max(Mathf.Abs(backMin), Mathf.Abs(backMax)) + Cell;
 		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
@@ -270,9 +270,15 @@ public partial class SnowField : Node3D
 			if (_h[k] <= floor) continue;
 			float cut = (_h[k] - floor) * CellArea;
 			moved += cut;
-			if (previous is BladeFrame prev && prev.Local(x, z, out float pa, out float pb)
-				&& pb < backMin && Mathf.Abs(pa) <= halfWidth + 0.05f)
-				scooped += cut;
+			// Where was this spot relative to the blade last tick? Ahead of the front edge: the
+			// blade slid into it, so it rides up into the scoop. Already under the blade: the blade
+			// came down on it, which just packs it down. Beside or behind: a wall hit it.
+			if (previous is BladeFrame prev && prev.Local(x, z, out float pa, out float pb))
+			{
+				if (pb < backMin) scooped += cut;
+				else if (Mathf.Abs(pa) <= halfWidth + Cell && pb <= backMax + Cell) pressed += cut;
+			}
+			else pressed += cut;
 			_h[k] = floor;
 			_loose[k] = Mathf.Min(_loose[k], floor);
 			ci0 = Mathf.Min(ci0, i); ci1 = Mathf.Max(ci1, i);

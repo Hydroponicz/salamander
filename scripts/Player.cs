@@ -22,6 +22,9 @@ public partial class Player : CharacterBody3D
 	public float Pitch => _pitch;
 	public float BobPhase => _bobPhase;
 	public float BobAmount => _bobAmount;
+	/// <summary>Current head-bob offset of the camera (in the body's local space).</summary>
+	public Vector3 HeadBob => _headBob;
+	Vector3 _headBob;
 
 	const float EyeHeight = 1.62f;
 	const float WalkSpeed = 2.7f;
@@ -128,6 +131,7 @@ public partial class Player : CharacterBody3D
 		_lift = Mathf.Lerp(_lift, Mathf.Min(depth, 1.2f) * 0.4f, 1f - Mathf.Exp(-5f * dt));
 		float bobY = -Mathf.Abs(Mathf.Sin(_bobPhase)) * 0.035f * _bobAmount;
 		float bobX = Mathf.Sin(_bobPhase) * 0.012f * _bobAmount;
+		_headBob = new Vector3(bobX, bobY, 0f);
 		_head.Position = new Vector3(bobX, EyeHeight + bobY + _lift, 0f);
 	}
 }
