@@ -356,22 +356,27 @@ public partial class SnowField : Node3D
 		_stampAmt.Clear();
 	}
 
+	/// <summary>The tallest a pushed pile can stand in front of the blade (a full free berm is ~0.28 m).</summary>
+	const float MaxBermRise = 0.32f;
+
 	/// <summary>
 	/// Write <paramref name="volume"/> m³ of snow as a berm piled against the front of the blade:
 	/// a soft rounded ridge just ahead of the blade that tapers forward and around its ends.
+	/// <para>
+	/// Walls, posts, trunks and the edge of the yard block part of that ridge. The snow that would
+	/// have gone there packs into the room that is left, but only up to a natural height; what
+	/// doesn't fit is returned, for the shovel to squeeze out around the ends of the blade.
+	/// </para>
 	/// </summary>
-	public void StampBerm(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
+	/// <returns>Volume (m³) that did not fit.</returns>
+	public float StampBerm(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
 	{
 		Unstamp();
-		if (volume <= 1e-5f) return;
-		// Snow piles up against walls, posts and trunks instead of passing into them. If there is
-		// no room at all in front of the blade (it's right up against something), keep the pile
-		// tucked against the blade instead so none of it is lost.
-		if (!StampBermAt(bladeCenter, forward, halfWidth, frontOffset, volume))
-			StampBermAt(bladeCenter, forward, halfWidth, frontOffset - 0.35f, volume);
+		if (volume <= 1e-5f) return 0f;
+		return StampBermAt(bladeCenter, forward, halfWidth, frontOffset, volume);
 	}
 
-	bool StampBermAt(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
+	float StampBermAt(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
 	{
 		forward.Y = 0;
 		forward = forward.Normalized();
@@ -384,12 +389,16 @@ public partial class SnowField : Node3D
 		float maxV = halfWidth + sideFall * 2.5f;
 		Vector3 origin = bladeCenter + forward * frontOffset;
 		GridBounds(origin + forward * (maxU * 0.5f), maxU * 0.5f + maxV, out int i0, out int i1, out int j0, out int j1);
-		if (i0 > i1 || j0 > j1) return false;
+		if (i0 > i1 || j0 > j1) return volume;
 
-		float sum = 0f;
+		float sum = 0f, maxW = 0f, scale = 0f;
 		for (int pass = 0; pass < 2; pass++)
 		{
-			float scale = pass == 1 ? volume / (sum * CellArea) : 0f;
+			if (pass == 1)
+			{
+				if (sum <= 0f) return volume; // no room at all: it all squeezes out
+				scale = Mathf.Min(volume / (sum * CellArea), MaxBermRise / maxW);
+			}
 			for (int j = j0; j <= j1; j++)
 			for (int i = i0; i <= i1; i++)
 			{
@@ -408,18 +417,17 @@ public partial class SnowField : Node3D
 				// Blocked if an object stands between the blade and this point.
 				float bx = origin.X + right.X * d.Dot(right), bz = origin.Z + right.Z * d.Dot(right);
 				if (!ClearPath(bx, bz, MinX + i * Cell, MinZ + j * Cell)) continue;
-				if (pass == 0) { sum += w; continue; }
+				if (pass == 0) { sum += w; maxW = Mathf.Max(maxW, w); continue; }
 				int k = Idx(i, j);
 				float add = w * scale;
 				_h[k] += add;
 				_stampIdx.Add(k);
 				_stampAmt.Add(add);
 			}
-			if (sum <= 0f) return false; // blocked, or off the edge of the yard
 		}
 		_si0 = i0; _si1 = i1; _sj0 = j0; _sj1 = j1;
 		MarkDirty(i0, i1, j0, j1);
-		return true;
+		return Mathf.Max(0f, volume - scale * sum * CellArea);
 	}
 
 	/// <summary>Drop a clump of snow, spread in a soft mound.</summary>
@@ -428,6 +436,9 @@ public partial class SnowField : Node3D
 		GridBounds(center, radius * 1.8f, out int i0, out int i1, out int j0, out int j1);
 		if (i0 > i1 || j0 > j1) return;
 		float inv = 1f / (radius * radius * 0.5f);
+		// Snow can't go past the edge of the yard (the house wall, the street): start just inside.
+		center.X = Mathf.Clamp(center.X, MinX + Cell, MaxX - Cell);
+		center.Z = Mathf.Clamp(center.Z, MinZ + Cell, MaxZ - Cell);
 		// If the centre is inside something solid, spread from the nearest open point instead.
 		Vector3 from = NearestOpen(center, radius * 2f);
 		float sum = 0f;
@@ -490,8 +501,8 @@ public partial class SnowField : Node3D
 	void WakeRelax(int i0, int i1, int j0, int j1)
 	{
 		const int pad = 4;
-		i0 = Mathf.Max(1, i0 - pad); i1 = Mathf.Min(_px - 2, i1 + pad);
-		j0 = Mathf.Max(1, j0 - pad); j1 = Mathf.Min(_pz - 2, j1 + pad);
+		i0 = Mathf.Max(0, i0 - pad); i1 = Mathf.Min(_px - 1, i1 + pad);
+		j0 = Mathf.Max(0, j0 - pad); j1 = Mathf.Min(_pz - 1, j1 + pad);
 		if (!_relaxActive)
 		{
 			_ri0 = i0; _ri1 = i1; _rj0 = j0; _rj1 = j1;
@@ -516,8 +527,8 @@ public partial class SnowField : Node3D
 		{
 			MarkDirty(_ri0 - 1, _ri1 + 1, _rj0 - 1, _rj1 + 1);
 			// Let the active region creep outward while snow is still flowing.
-			_ri0 = Mathf.Max(1, _ri0 - 1); _ri1 = Mathf.Min(_px - 2, _ri1 + 1);
-			_rj0 = Mathf.Max(1, _rj0 - 1); _rj1 = Mathf.Min(_pz - 2, _rj1 + 1);
+			_ri0 = Mathf.Max(0, _ri0 - 1); _ri1 = Mathf.Min(_px - 1, _ri1 + 1);
+			_rj0 = Mathf.Max(0, _rj0 - 1); _rj1 = Mathf.Min(_pz - 1, _rj1 + 1);
 		}
 		if (movedTotal < 1e-5f || _relaxFrames > 240) _relaxActive = false;
 	}
@@ -530,10 +541,10 @@ public partial class SnowField : Node3D
 		{
 			int k = Idx(i, j);
 			if (_loose[k] <= 1e-5f) continue;
-			moved += Slump(k, k - 1);
-			moved += Slump(k, k + 1);
-			moved += Slump(k, k - _px);
-			moved += Slump(k, k + _px);
+			if (i > 0) moved += Slump(k, k - 1);
+			if (i < _px - 1) moved += Slump(k, k + 1);
+			if (j > 0) moved += Slump(k, k - _px);
+			if (j < _pz - 1) moved += Slump(k, k + _px);
 		}
 		return moved;
 	}

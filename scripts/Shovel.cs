@@ -101,6 +101,7 @@ public partial class Shovel : Node3D
 	Vector3 _stampOrigin, _stampForward;
 	SnowField.BladeFrame? _lastFrame;   // where the scoop was last tick, to tell how snow got in
 	float _shoveVolume, _shoveTimer;
+	float _squeezed;   // snow waiting to be squeezed out around the blade's ends
 	Vector2 _shoveDir;
 	Vector3 _shoveMid, _shoveForward, _shoveRight;
 	readonly RandomNumberGenerator _rng = new();
@@ -304,7 +305,22 @@ public partial class Shovel : Node3D
 
 		_stampOrigin = new Vector3(front.X, 0, front.Z);
 		_stampForward = forward;
-		Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
+		float squeezed = Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
+		if (squeezed > 1e-6f)
+		{
+			// Pushed up against a wall or post: the pile can't go forward, so it packs up as high as
+			// snow will stand and the rest squeezes out around the ends of the blade.
+			Push -= squeezed;
+			_squeezed += squeezed;
+		}
+		if (_squeezed > 0.002f || (_squeezed > 0f && Push <= 0f))
+		{
+			float side = ScoopHalfWidth + 0.22f;
+			Vector3 at = new Vector3(front.X, 0, front.Z) - forward * 0.08f;
+			Field.Deposit(at + right * side, _squeezed * 0.5f, 0.16f);
+			Field.Deposit(at - right * side, _squeezed * 0.5f, 0.16f);
+			_squeezed = 0f;
+		}
 
 		float speed = new Vector2(Player.Velocity.X, Player.Velocity.Z).Length();
 		return Mathf.Clamp(moved / dt / 0.025f, 0f, 1f) * 0.75f
@@ -383,8 +399,16 @@ public partial class Shovel : Node3D
 		if (Push > 0f)
 		{
 			// The berm was lifted out for this tick's test; put it back and let it settle.
-			Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
+			_squeezed += Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
 			DropPush();
+		}
+		if (_squeezed > 0f)
+		{
+			var right = new Vector3(-_stampForward.Z, 0, _stampForward.X);
+			Vector3 at = _stampOrigin - _stampForward * 0.08f;
+			Field.Deposit(at + right * (ScoopHalfWidth + 0.22f), _squeezed * 0.5f, 0.16f);
+			Field.Deposit(at - right * (ScoopHalfWidth + 0.22f), _squeezed * 0.5f, 0.16f);
+			_squeezed = 0f;
 		}
 	}
 

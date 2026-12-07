@@ -14,7 +14,7 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw;
+	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff;
 	float _turn = 0.35f;
 	float _charge = -1f, _side;
 	int _frame;
@@ -31,6 +31,7 @@ public partial class DebugTools : Node
 			else if (a == "--demo") tools._demo = true;
 			else if (a == "--scraps") tools._scraps = true;
 			else if (a == "--throw") tools._throw = true;
+			else if (a == "--backoff") tools._backoff = true;
 			else if (a == "--scrape") tools._scrape = true;
 			else if (a == "--toss") tools._toss = true;
 			else if (a == "--title") tools._title = true;
@@ -93,6 +94,8 @@ public partial class DebugTools : Node
 			Axis(JoyAxis.RightX, _turn);
 		}
 		if (_frame == 40) Axis(JoyAxis.RightX, 0f);
+		if (_backoff && _frame == 100) { Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftY, 1f); }
+		if (_backoff && _frame == 125) Axis(JoyAxis.LeftY, 0f);
 		if (_throw && _frame == 45) { Axis(JoyAxis.LeftY, -1f); Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftX, 1f); Press(JoyButton.RightShoulder, true); }
 		if (_throw && _frame == 85) { Press(JoyButton.RightShoulder, false); Axis(JoyAxis.LeftX, 0f); }
 		if (_throw && _frame % 10 == 0 && _frame >= 40) GD.Print($"throw frame {_frame}: load={_player.Shovel.LoadFraction:P0} x={_player.GlobalPosition.X:F3} z={_player.GlobalPosition.Z:F3}");

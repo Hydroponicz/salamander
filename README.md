@@ -50,6 +50,8 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
   After that, the extra snow builds into a soft ridge in front of the blade. The ridge is part of
   the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
   it stays where it is and settles.
+  Pushed up against a wall, post or trunk, the pile packs up only as high as snow will stand and
+  the rest squeezes out around the ends of the blade.
 - **Throw.** Hold the throw button to wind up: a tap flicks snow just aside, a full wind-up
   flings it across the yard. You plant your feet while winding up; steer left or right to throw
   over that shoulder.
@@ -102,7 +104,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: let go and step back to look at your work), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 
