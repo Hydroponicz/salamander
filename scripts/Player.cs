@@ -48,6 +48,8 @@ public partial class Player : CharacterBody3D
 		Shovel = new Shovel { Player = this, Field = Field, Audio = Audio };
 		Camera.AddChild(Shovel);
 		FloorSnapLength = 0.2f;
+		CollisionLayer = Layers.Player;
+		CollisionMask = Layers.Props | Layers.Bounds | Layers.Ground;
 	}
 
 	public void SetLook(float yaw, float pitch)

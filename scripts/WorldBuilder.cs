@@ -7,14 +7,18 @@ public static class WorldBuilder
 {
 	static readonly Color WarmLight = new(1f, 0.72f, 0.42f);
 
+	/// <summary>Footprints of solid objects, so snow can be kept out of them.</summary>
+	public static readonly System.Collections.Generic.List<SnowField.Footprint> Footprints = new();
+
 	public static void Build(Node3D root)
 	{
+		Footprints.Clear();
 		var world = new Node3D { Name = "World" };
 		root.AddChild(world);
 		var snow = SnowField.SnowMaterial;
 
 		// ---- Ground ---------------------------------------------------------
-		var floor = new StaticBody3D { Name = "Floor" };
+		var floor = new StaticBody3D { Name = "Floor", CollisionLayer = Layers.Ground, CollisionMask = 0 };
 		floor.AddChild(new CollisionShape3D { Shape = new WorldBoundaryShape3D() });
 		world.AddChild(floor);
 
@@ -113,12 +117,34 @@ public static class WorldBuilder
 
 	static void Solid(Node3D parent, Vector3 center, Vector3 size, float rotY = 0f)
 	{
-		var body = new StaticBody3D { Position = center, Rotation = new Vector3(0, rotY, 0) };
+		var body = new StaticBody3D { Position = center, Rotation = new Vector3(0, rotY, 0), CollisionLayer = Layers.Props, CollisionMask = 0 };
+		body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size } });
+		parent.AddChild(body);
+		RecordBox(body, size);
+	}
+
+	static void Wall(Node3D parent, Vector3 center, Vector3 size)
+	{
+		var body = new StaticBody3D { Position = center, CollisionLayer = Layers.Bounds, CollisionMask = 0 };
 		body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size } });
 		parent.AddChild(body);
 	}
 
-	static void Wall(Node3D parent, Vector3 center, Vector3 size) => Solid(parent, center, size);
+	/// <summary>Remember the ground footprint of a box collider (bodies must already be in the tree).</summary>
+	static void RecordBox(Node3D body, Vector3 size)
+	{
+		var t = body.GlobalTransform;
+		Vector3 ax = t.Basis.X.Normalized();
+		Footprints.Add(new SnowField.Footprint
+		{
+			Center = new Vector2(t.Origin.X, t.Origin.Z),
+			AxisX = new Vector2(ax.X, ax.Z).Normalized(),
+			HalfSize = new Vector2(size.X, size.Z) / 2f,
+		});
+	}
+
+	static void RecordCircle(Vector3 center, float radius) =>
+		Footprints.Add(new SnowField.Footprint { Center = new Vector2(center.X, center.Z), Radius = radius });
 
 	/// <summary>A flat slab with its top at <paramref name="top"/>.</summary>
 	static void Slab(Node3D parent, float x0, float x1, float z0, float z1, float top, Material mat, float bottom = -0.2f)
@@ -223,7 +249,6 @@ public static class WorldBuilder
 			var porchLight = new OmniLight3D { LightColor = WarmLight, LightEnergy = 1.6f, OmniRange = 5.5f, Position = new Vector3(frontDoorX + 0.85f, 2.2f, front + 0.4f) };
 			house.AddChild(porchLight);
 			Box(house, new Vector3(frontDoorX + 0.85f, 2.2f, front + 0.08f), new Vector3(0.14f, 0.22f, 0.14f), Glow(WarmLight, 3f));
-			Box(house, new Vector3(frontDoorX, 0.08f, front + 0.5f), new Vector3(1.8f, 0.16f, 1f), Mat(new Color(0.5f, 0.5f, 0.48f)));
 		}
 
 		for (int side = 0; side < 3; side++)
@@ -296,9 +321,10 @@ public static class WorldBuilder
 		}
 		pickets.Multimesh = mm;
 		parent.AddChild(pickets);
-		var body = new StaticBody3D { Position = mid + new Vector3(0, 0.6f, 0), Rotation = new Vector3(0, rot, 0) };
+		var body = new StaticBody3D { Position = mid + new Vector3(0, 0.6f, 0), Rotation = new Vector3(0, rot, 0), CollisionLayer = Layers.Props, CollisionMask = 0 };
 		body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(0.2f, 1.2f, len) } });
 		parent.AddChild(body);
+		RecordBox(body, new Vector3(0.2f, 1.2f, len));
 	}
 
 	static StandardMaterial3D _needles, _bark;
@@ -322,9 +348,10 @@ public static class WorldBuilder
 		}
 		if (basePos.Y < 0.1f)
 		{
-			var body = new StaticBody3D { Position = basePos + new Vector3(0, 1, 0) };
-			body.AddChild(new CollisionShape3D { Shape = new CylinderShape3D { Radius = 0.3f * scale, Height = 2f } });
+			var body = new StaticBody3D { Position = basePos + new Vector3(0, 1, 0), CollisionLayer = Layers.Props, CollisionMask = 0 };
+			body.AddChild(new CollisionShape3D { Shape = new CylinderShape3D { Radius = 0.2f * scale, Height = 2f } });
 			parent.AddChild(body);
+			RecordCircle(basePos, 0.2f * scale);
 		}
 	}
 
@@ -372,9 +399,10 @@ public static class WorldBuilder
 		var arm = Mat(new Color(0.3f, 0.2f, 0.12f));
 		Cyl(man, new Vector3(0.5f, 1.12f, 0), 0.015f, 0.025f, 0.6f, arm, 6).Rotation = new Vector3(0, 0, 1.1f);
 		Cyl(man, new Vector3(-0.5f, 1.15f, 0), 0.015f, 0.025f, 0.6f, arm, 6).Rotation = new Vector3(0, 0, -0.9f);
-		var body = new StaticBody3D { Position = basePos + new Vector3(0, 0.6f, 0) };
+		var body = new StaticBody3D { Position = basePos + new Vector3(0, 0.6f, 0), CollisionLayer = Layers.Props, CollisionMask = 0 };
 		body.AddChild(new CollisionShape3D { Shape = new CylinderShape3D { Radius = 0.45f, Height = 1.6f } });
 		parent.AddChild(body);
+		RecordCircle(basePos, 0.45f);
 	}
 
 	static void Sphere(Node3D parent, Vector3 pos, float r, Material mat)

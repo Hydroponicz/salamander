@@ -32,6 +32,27 @@ public partial class SnowField : Node3D
 	float[] _loose;
 	bool[] _goal;
 	int[] _goalIdx;
+	bool[] _solid;   // grid points inside solid objects: no snow can be there
+
+	/// <summary>Ground footprint of a solid object: a circle (Radius &gt; 0) or an oriented box.</summary>
+	public struct Footprint
+	{
+		public Vector2 Center;
+		public Vector2 AxisX;     // box: unit direction of its local X on the ground
+		public Vector2 HalfSize;  // box: half extents along local X and Z
+		public float Radius;      // circle radius, or 0 for a box
+
+		public bool Contains(Vector2 p)
+		{
+			Vector2 d = p - Center;
+			if (Radius > 0f) return d.LengthSquared() < Radius * Radius;
+			float a = d.Dot(AxisX);
+			float b = d.Dot(new Vector2(-AxisX.Y, AxisX.X));
+			return Mathf.Abs(a) < HalfSize.X && Mathf.Abs(b) < HalfSize.Y;
+		}
+
+		public float BoundingRadius => Radius > 0f ? Radius : HalfSize.Length();
+	}
 
 	int _chunksX, _chunksZ;
 	MeshInstance3D[] _chunkNodes;
@@ -56,6 +77,7 @@ public partial class SnowField : Node3D
 		_h = new float[_px * _pz];
 		_loose = new float[_px * _pz];
 		_goal = new bool[_px * _pz];
+		_solid = new bool[_px * _pz];
 
 		var goalList = new System.Collections.Generic.List<int>();
 		for (int j = 0; j < _pz; j++)
@@ -83,6 +105,44 @@ public partial class SnowField : Node3D
 		}
 	}
 
+	/// <summary>Mark the grid points covered by solid objects. Call before <see cref="Generate"/>.</summary>
+	public void SetSolids(System.Collections.Generic.IEnumerable<Footprint> footprints)
+	{
+		System.Array.Clear(_solid);
+		foreach (var f in footprints)
+		{
+			GridBounds(new Vector3(f.Center.X, 0, f.Center.Y), f.BoundingRadius + Cell, out int i0, out int i1, out int j0, out int j1);
+			for (int j = j0; j <= j1; j++)
+			for (int i = i0; i <= i1; i++)
+				if (f.Contains(new Vector2(MinX + i * Cell, MinZ + j * Cell)))
+					_solid[Idx(i, j)] = true;
+		}
+	}
+
+	/// <summary>Is there a solid object at this world position?</summary>
+	public bool IsSolid(Vector3 p)
+	{
+		if (!Contains(p)) return false;
+		int i = Mathf.Clamp(Mathf.RoundToInt((p.X - MinX) / Cell), 0, _px - 1);
+		int j = Mathf.Clamp(Mathf.RoundToInt((p.Z - MinZ) / Cell), 0, _pz - 1);
+		return _solid[Idx(i, j)];
+	}
+
+	/// <summary>Can snow travel in a straight line between two grid points without passing through a solid?</summary>
+	bool ClearPath(float x0, float z0, float x1, float z1)
+	{
+		float dx = x1 - x0, dz = z1 - z0;
+		int steps = Mathf.CeilToInt(Mathf.Sqrt(dx * dx + dz * dz) / (Cell * 0.5f));
+		for (int s = 1; s <= steps; s++)
+		{
+			float t = (float)s / steps;
+			int i = Mathf.Clamp(Mathf.RoundToInt((x0 + dx * t - MinX) / Cell), 0, _px - 1);
+			int j = Mathf.Clamp(Mathf.RoundToInt((z0 + dz * t - MinZ) / Cell), 0, _pz - 1);
+			if (_solid[Idx(i, j)]) return false;
+		}
+		return true;
+	}
+
 	static bool Inside(Rect2 r, Vector2 p) =>
 		p.X >= r.Position.X && p.X <= r.End.X && p.Y >= r.Position.Y && p.Y <= r.End.Y;
 
@@ -97,7 +157,7 @@ public partial class SnowField : Node3D
 		for (int i = 0; i < _px; i++)
 		{
 			float x = MinX + i * Cell, z = MinZ + j * Cell;
-			_h[Idx(i, j)] = InitialHeight(x, z, broad, fine);
+			_h[Idx(i, j)] = _solid[Idx(i, j)] ? 0f : InitialHeight(x, z, broad, fine);
 			_loose[Idx(i, j)] = 0f;
 		}
 		_relaxActive = false;
@@ -152,6 +212,24 @@ public partial class SnowField : Node3D
 
 	// ---------------------------------------------------------------- editing
 
+	/// <summary>Where a blade was: the underside plane and its in-plane axes.</summary>
+	public struct BladeFrame
+	{
+		public Vector3 Center, Up, Across, Back;
+
+		/// <summary>Blade-plane coordinates of the point on the blade directly above (x, z).</summary>
+		public bool Local(float x, float z, out float a, out float b)
+		{
+			a = b = 0f;
+			if (Up.Y < 0.2f) return false;
+			float y = Center.Y - (Up.X * (x - Center.X) + Up.Z * (z - Center.Z)) / Up.Y;
+			var d = new Vector3(x, y, z) - Center;
+			a = d.Dot(Across);
+			b = d.Dot(Back);
+			return true;
+		}
+	}
+
 	/// <summary>
 	/// Cut away all snow above the underside of a (possibly tilted) blade. The blade is a
 	/// rectangle on the plane through <paramref name="center"/> with normal <paramref name="up"/>,
@@ -159,10 +237,17 @@ public partial class SnowField : Node3D
 	/// [<paramref name="backMin"/>, <paramref name="backMax"/>] along <paramref name="back"/>.
 	/// Snow is cut down to <paramref name="bite"/> below the blade (never below the ground).
 	/// Returns the volume removed in m³.
+	/// <para>
+	/// <paramref name="scooped"/> is the part that came in through the open front edge: snow at a
+	/// point that, last tick, lay ahead of the blade's front edge. Snow the blade came down on from
+	/// above, or ran into with a side wall or its back, is not scooped.
+	/// </para>
 	/// </summary>
 	public float CutUnderBlade(Vector3 center, Vector3 up, Vector3 across, Vector3 back,
-		float halfWidth, float backMin, float backMax, float bite)
+		float halfWidth, float backMin, float backMax, float bite,
+		BladeFrame? previous, out float scooped)
 	{
+		scooped = 0f;
 		if (up.Y < 0.2f) return 0f;
 		float reach = halfWidth + Mathf.Max(Mathf.Abs(backMin), Mathf.Abs(backMax)) + Cell;
 		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
@@ -183,7 +268,11 @@ public partial class SnowField : Node3D
 			int k = Idx(i, j);
 			float floor = Mathf.Max(0f, y - bite);
 			if (_h[k] <= floor) continue;
-			moved += (_h[k] - floor) * CellArea;
+			float cut = (_h[k] - floor) * CellArea;
+			moved += cut;
+			if (previous is BladeFrame prev && prev.Local(x, z, out float pa, out float pb)
+				&& pb < backMin && Mathf.Abs(pa) <= halfWidth + 0.05f)
+				scooped += cut;
 			_h[k] = floor;
 			_loose[k] = Mathf.Min(_loose[k], floor);
 			ci0 = Mathf.Min(ci0, i); ci1 = Mathf.Max(ci1, i);
@@ -269,6 +358,15 @@ public partial class SnowField : Node3D
 	{
 		Unstamp();
 		if (volume <= 1e-5f) return;
+		// Snow piles up against walls, posts and trunks instead of passing into them. If there is
+		// no room at all in front of the blade (it's right up against something), keep the pile
+		// tucked against the blade instead so none of it is lost.
+		if (!StampBermAt(bladeCenter, forward, halfWidth, frontOffset, volume))
+			StampBermAt(bladeCenter, forward, halfWidth, frontOffset - 0.35f, volume);
+	}
+
+	bool StampBermAt(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
+	{
 		forward.Y = 0;
 		forward = forward.Normalized();
 		var right = new Vector3(-forward.Z, 0, forward.X);
@@ -280,7 +378,7 @@ public partial class SnowField : Node3D
 		float maxV = halfWidth + sideFall * 2.5f;
 		Vector3 origin = bladeCenter + forward * frontOffset;
 		GridBounds(origin + forward * (maxU * 0.5f), maxU * 0.5f + maxV, out int i0, out int i1, out int j0, out int j1);
-		if (i0 > i1 || j0 > j1) return;
+		if (i0 > i1 || j0 > j1) return false;
 
 		float sum = 0f;
 		for (int pass = 0; pass < 2; pass++)
@@ -299,6 +397,11 @@ public partial class SnowField : Node3D
 				float over = Mathf.Max(0f, v - halfWidth) / sideFall;
 				float w = along * Mathf.Exp(-over * over);
 				if (w < 1e-3f) continue;
+				int kk = Idx(i, j);
+				if (_solid[kk]) continue;
+				// Blocked if an object stands between the blade and this point.
+				float bx = origin.X + right.X * d.Dot(right), bz = origin.Z + right.Z * d.Dot(right);
+				if (!ClearPath(bx, bz, MinX + i * Cell, MinZ + j * Cell)) continue;
 				if (pass == 0) { sum += w; continue; }
 				int k = Idx(i, j);
 				float add = w * scale;
@@ -306,10 +409,11 @@ public partial class SnowField : Node3D
 				_stampIdx.Add(k);
 				_stampAmt.Add(add);
 			}
-			if (sum <= 0f) return; // off the edge of the yard
+			if (sum <= 0f) return false; // blocked, or off the edge of the yard
 		}
 		_si0 = i0; _si1 = i1; _sj0 = j0; _sj1 = j1;
 		MarkDirty(i0, i1, j0, j1);
+		return true;
 	}
 
 	/// <summary>Drop a clump of snow, spread in a soft mound.</summary>
@@ -318,26 +422,53 @@ public partial class SnowField : Node3D
 		GridBounds(center, radius * 1.8f, out int i0, out int i1, out int j0, out int j1);
 		if (i0 > i1 || j0 > j1) return;
 		float inv = 1f / (radius * radius * 0.5f);
+		// If the centre is inside something solid, spread from the nearest open point instead.
+		Vector3 from = NearestOpen(center, radius * 2f);
 		float sum = 0f;
 		for (int j = j0; j <= j1; j++)
 		for (int i = i0; i <= i1; i++)
-		{
-			float dx = MinX + i * Cell - center.X, dz = MinZ + j * Cell - center.Z;
-			sum += Mathf.Exp(-(dx * dx + dz * dz) * inv);
-		}
+			sum += DepositWeight(i, j, center, from, inv);
 		if (sum <= 1e-6f) return;
 		float scale = volume / sum / CellArea;
 		for (int j = j0; j <= j1; j++)
 		for (int i = i0; i <= i1; i++)
 		{
-			float dx = MinX + i * Cell - center.X, dz = MinZ + j * Cell - center.Z;
-			float add = Mathf.Exp(-(dx * dx + dz * dz) * inv) * scale;
+			float add = DepositWeight(i, j, center, from, inv) * scale;
+			if (add <= 0f) continue;
 			int k = Idx(i, j);
 			_h[k] += add;
 			_loose[k] += add;
 		}
 		MarkDirty(i0, i1, j0, j1);
 		WakeRelax(i0, i1, j0, j1);
+	}
+
+	float DepositWeight(int i, int j, Vector3 center, Vector3 from, float inv)
+	{
+		if (_solid[Idx(i, j)]) return 0f;
+		float x = MinX + i * Cell, z = MinZ + j * Cell;
+		float dx = x - center.X, dz = z - center.Z;
+		float w = Mathf.Exp(-(dx * dx + dz * dz) * inv);
+		if (w < 1e-4f || !ClearPath(from.X, from.Z, x, z)) return 0f;
+		return w;
+	}
+
+	/// <summary>The closest grid point to <paramref name="p"/> that isn't inside a solid object.</summary>
+	Vector3 NearestOpen(Vector3 p, float search)
+	{
+		if (!IsSolid(p)) return p;
+		GridBounds(p, search, out int i0, out int i1, out int j0, out int j1);
+		float best = float.MaxValue;
+		Vector3 result = p;
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			if (_solid[Idx(i, j)]) continue;
+			float x = MinX + i * Cell, z = MinZ + j * Cell;
+			float d = (x - p.X) * (x - p.X) + (z - p.Z) * (z - p.Z);
+			if (d < best) { best = d; result = new Vector3(x, p.Y, z); }
+		}
+		return result;
 	}
 
 	void GridBounds(Vector3 c, float r, out int i0, out int i1, out int j0, out int j1)
@@ -403,6 +534,7 @@ public partial class SnowField : Node3D
 
 	float Slump(int from, int to)
 	{
+		if (_solid[to]) return 0f;
 		float diff = _h[from] - _h[to];
 		if (diff <= ReposeStep) return 0f;
 		float amt = Mathf.Min((diff - ReposeStep) * 0.25f, _loose[from]);

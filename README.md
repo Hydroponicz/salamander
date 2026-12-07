@@ -38,6 +38,12 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
   look down at your work (about 35° or more) to set the blade on the ground. Look a little higher to
   skim just the top layer, or look ahead to lift it clear. The blade rests on the pavement and lawn
   instead of sinking into them.
+- **Snow goes in over the front edge.** Only snow the blade drives into with its open front
+  ends up in the scoop. Press the blade down onto snow and it squeezes out to the sides. Bump
+  snow with a side wall or the back of the scoop and it gets shoved along instead.
+- **Solid things stay solid.** Snow never ends up inside the house, fences, trees, posts or
+  the snowman. Pushed and thrown snow piles up against them, and the shovel slides back toward
+  you rather than passing through them.
 - **Scrape and push.** Walk with the blade down. The shovel fills up first.
   After that, the extra snow builds into a soft ridge in front of the blade. The ridge is part of
   the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
@@ -75,6 +81,7 @@ scripts/Effects.cs       Snowfall, chimney smoke, powder puffs
 scripts/Ambience.cs      Procedural audio
 scripts/Hud.cs           Minimal UI (prompts adapt to keyboard or controller)
 scripts/Settings.cs      Saved volume settings
+scripts/Layers.cs        Physics layer bits (props, yard bounds, ground, player)
 scripts/GameState.cs     Playing/paused state and the active input device
 scripts/DebugTools.cs    Command-line helpers for screenshots/testing
 ```

@@ -24,9 +24,10 @@ public partial class Main : Node3D
 
 		_field = new SnowField { Name = "SnowField" };
 		AddChild(_field);
-		_field.Generate((int)GD.Randi());
 
 		WorldBuilder.Build(this);
+		_field.SetSolids(WorldBuilder.Footprints);
+		_field.Generate((int)GD.Randi());
 
 		_player = new Player
 		{
