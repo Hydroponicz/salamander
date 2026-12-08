@@ -17,9 +17,8 @@ public partial class Shovel : Node3D
 
 	/// <summary>The shovel in your hands (see <see cref="Gear"/>); change it with <see cref="Equip"/>.</summary>
 	public ShovelSpec Spec { get; private set; } = Gear.Shovel(Gear.Starter);
-	public float Capacity => Spec.Capacity;  // m³ the scoop holds before it starts pushing a berm
-	public float MaxPush => Spec.MaxPush;    // m³ of pushed snow before it spills off the sides
-	float SpillPerMetre => 0.22f * Gear.WaxGlide;   // fraction of the pushed pile shed per metre walked
+	public float Capacity => Spec.Capacity;  // kg the scoop holds; past that, snow piles up ahead of it
+	const float HeavyPush = 40f;             // kg of pushed snow that's about as much as you can shove along
 
 	const float ShaftLength = 1.15f;
 	const float ArmReach = 0.8f;             // how far your arms can lower the blade to meet the ground
@@ -34,10 +33,11 @@ public partial class Shovel : Node3D
 	float ScoopFrontZ => -(Spec.Length + 0.005f);
 	float ScoopMidZ => (ScoopBackZ + ScoopFrontZ) / 2f;
 
+	/// <summary>Snow in the scoop (kg).</summary>
 	public float Load { get; private set; }
-	/// <summary>Snow being pushed ahead of the blade once it is full.</summary>
-	public float Push { get; private set; }
-	public float PushFraction => Mathf.Clamp(Push / MaxPush, 0f, 1f);
+	/// <summary>Loose snow (kg) piled up against the front of the blade, being pushed along.</summary>
+	public float PushMass { get; private set; }
+	public float PushFraction => Mathf.Clamp(PushMass / HeavyPush, 0f, 1f);
 	public float LoadFraction => Mathf.Clamp(Load / Capacity, 0f, 1f);
 	public bool Scraping { get; private set; }
 	public bool ForceScrape;
@@ -96,18 +96,10 @@ public partial class Shovel : Node3D
 	/// <summary>True while the blade is touching snow or resting on the ground.</summary>
 	public bool InContact { get; private set; }
 
-	/// <summary>Running totals (m³) of where cut snow went: handy for tuning and debugging.</summary>
-	public float StatScooped, StatShoved, StatPressed;
+	/// <summary>Running totals (kg) of where cut snow went: handy for tuning and debugging.</summary>
+	public float StatScooped, StatShoved;
 
-	// Pushed pile: written into the snow field as a berm ahead of the blade (see SnowField.StampBerm).
-	Vector3 _lastFront;
-	bool _lastFrontValid;
-	Vector3 _stampOrigin, _stampForward;
 	SnowField.BladeFrame? _lastFrame;   // where the scoop was last tick, to tell how snow got in
-	float _shoveVolume, _shoveTimer;
-	float _squeezed;   // snow waiting to be squeezed out around the blade's ends
-	Vector2 _shoveDir;
-	Vector3 _shoveMid, _shoveForward, _shoveRight;
 	readonly RandomNumberGenerator _rng = new();
 
 	public override void _Ready()
@@ -288,77 +280,27 @@ public partial class Shovel : Node3D
 		}
 		Vector3 front = blade * new Vector3(0, ScoopBottomY, ScoopFrontZ);
 		Vector3 forward = new Vector3(-back.X, 0, -back.Z).Normalized();
-		Vector3 right = new Vector3(-forward.Z, 0, forward.X);
 		float lowest = LowestScoopPoint(blade, out Vector3 lowPoint);
 		float ground = Field.GroundHeight(lowPoint);
 
-		// Lift last tick's berm out, cut, then decide whether we're still pushing.
-		Field.Unstamp();
-		var frame = new SnowField.BladeFrame { Center = mid, Up = up, Across = across, Back = back };
+		// Every bit of snow the blade passes through goes somewhere real: into the scoop while
+		// there's room, otherwise piled up ahead of the blade, or shoved aside by a side wall.
 		float moved = Field.CutUnderBlade(mid, up, across, back, ScoopHalfWidth,
-			ScoopFrontZ - ScoopMidZ, ScoopBackZ - ScoopMidZ, EdgeBite, _lastFrame, out float scooped, out float pressed);
-		Vector3 motion = _lastFrame is SnowField.BladeFrame last ? mid - last.Center : Vector3.Zero;
-		_lastFrame = frame;
+			ScoopFrontZ - ScoopMidZ, ScoopBackZ - ScoopMidZ, EdgeBite, _lastFrame,
+			Mathf.Max(0f, Capacity - Load), out float scooped, out float shoved);
+		_lastFrame = new SnowField.BladeFrame { Center = mid, Up = up, Across = across, Back = back };
 		InContact = moved > 0f || lowest <= ground + 0.03f;
-
-		// Only snow that came in over the front edge ends up in the scoop. Snow the blade was
-		// set down onto packs flat under it; snow bumped with a side or the back is shoved along.
-		float shoved = Mathf.Max(0f, moved - scooped - pressed);
+		Load += scooped;
 		StatScooped += scooped;
 		StatShoved += shoved;
-		StatPressed += pressed;
-		ShoveAside(shoved, mid, forward, right, motion, dt);
 
-		if (!InContact)
-		{
-			LiftOff();
-			return 0f;
-		}
-
-		// Fill the scoop first; anything more gets pushed along in front of it.
-		float onBlade = Mathf.Min(scooped, Mathf.Max(0f, Capacity - Load));
-		Load += onBlade;
-		Push += scooped - onBlade;
-
-		float travel = _lastFrontValid ? new Vector2(front.X - _lastFront.X, front.Z - _lastFront.Z).Length() : 0f;
-		_lastFront = front;
-		_lastFrontValid = true;
-
-		// A pushed pile sheds snow off both ends of the blade as you walk, leaving soft ridges.
-		if (Push > 0.002f)
-		{
-			float spill = Push * Mathf.Min(1f, SpillPerMetre * travel) + Mathf.Max(0f, Push - MaxPush);
-			if (spill > 1e-5f)
-			{
-				Push -= spill;
-				float side = ScoopHalfWidth + 0.28f;
-				Vector3 at = new Vector3(front.X, 0, front.Z) - forward * 0.12f;
-				Field.Deposit(at + right * side, spill * 0.5f, 0.13f);
-				Field.Deposit(at - right * side, spill * 0.5f, 0.13f);
-			}
-		}
-
-		_stampOrigin = new Vector3(front.X, 0, front.Z);
-		_stampForward = forward;
-		float squeezed = Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
-		if (squeezed > 1e-6f)
-		{
-			// Pushed up against a wall or post: the pile can't go forward, so it packs up as high as
-			// snow will stand and the rest squeezes out around the ends of the blade.
-			Push -= squeezed;
-			_squeezed += squeezed;
-		}
-		if (_squeezed > 0.002f || (_squeezed > 0f && Push <= 0f))
-		{
-			float side = ScoopHalfWidth + 0.22f;
-			Vector3 at = new Vector3(front.X, 0, front.Z) - forward * 0.08f;
-			Field.Deposit(at + right * side, _squeezed * 0.5f, 0.16f);
-			Field.Deposit(at - right * side, _squeezed * 0.5f, 0.16f);
-			_squeezed = 0f;
-		}
+		// The pile in front of the blade is what you feel when pushing.
+		float pile = InContact ? Field.LooseMassAhead(front, forward, ScoopHalfWidth + 0.1f, 0.6f) : 0f;
+		PushMass = Mathf.Lerp(PushMass, pile, 1f - Mathf.Exp(-10f * dt));
+		if (!InContact) return 0f;
 
 		float speed = new Vector2(Player.Velocity.X, Player.Velocity.Z).Length();
-		return Mathf.Clamp(moved / dt / 0.025f, 0f, 1f) * 0.75f
+		return Mathf.Clamp(moved / dt / 3f, 0f, 1f) * 0.75f
 			+ Mathf.Clamp(speed / 2.5f, 0f, 1f) * (0.2f + 0.3f * PushFraction);
 	}
 
@@ -389,62 +331,12 @@ public partial class Shovel : Node3D
 			_retract = Mathf.Max(0f, _retract - RetractStep);
 	}
 
-	/// <summary>
-	/// Put snow the blade displaced (rather than scooped) back down just outside the scoop:
-	/// beside it when pressed straight down, or on the side it was moving toward.
-	/// </summary>
-	void ShoveAside(float volume, Vector3 mid, Vector3 forward, Vector3 right, Vector3 motion, float dt)
-	{
-		// Collected over a few ticks and laid down as one soft mound, so a sideways sweep leaves
-		// a smooth ridge instead of a scatter of tiny lumps.
-		Vector2 m = new(motion.X, motion.Z);
-		if (volume > 0f)
-		{
-			_shoveVolume += volume;
-			_shoveDir += m.Normalized() * volume;
-			_shoveMid = new Vector3(mid.X, 0, mid.Z);
-			_shoveForward = forward;
-			_shoveRight = right;
-		}
-		_shoveTimer += dt;
-		if (_shoveVolume <= 0f || (_shoveVolume < 0.003f && _shoveTimer < 0.15f)) return;
-		FlushShove();
-	}
-
-	void FlushShove()
-	{
-		_shoveTimer = 0f;
-		if (_shoveVolume <= 1e-6f) { _shoveVolume = 0f; return; }
-		float halfLength = (ScoopBackZ - ScoopFrontZ) * 0.5f;
-		Vector2 m = _shoveDir;
-		Vector3 dir = m.Length() > 1e-6f ? new Vector3(m.X, 0, m.Y).Normalized() : _shoveRight;
-		float along = Mathf.Abs(dir.Dot(_shoveRight)) * (ScoopHalfWidth + 0.14f)
-			+ Mathf.Abs(dir.Dot(_shoveForward)) * (halfLength + 0.14f);
-		Field.Deposit(_shoveMid + dir * along, _shoveVolume, 0.16f);
-		_shoveVolume = 0f;
-		_shoveDir = Vector2.Zero;
-	}
-
-	/// <summary>The blade has left the snow: whatever it was pushing stays where it is.</summary>
+	/// <summary>The blade has left the snow: whatever it was pushing stays where it is and settles.</summary>
 	void LiftOff()
 	{
-		FlushShove();
+		Field?.ReleaseBlade();
 		InContact = false;
-		_lastFrontValid = false;
-		if (Push > 0f)
-		{
-			// The berm was lifted out for this tick's test; put it back and let it settle.
-			_squeezed += Field.StampBerm(_stampOrigin, _stampForward, ScoopHalfWidth + 0.01f, 0.03f, Push);
-			DropPush();
-		}
-		if (_squeezed > 0f)
-		{
-			var right = new Vector3(-_stampForward.Z, 0, _stampForward.X);
-			Vector3 at = _stampOrigin - _stampForward * 0.08f;
-			Field.Deposit(at + right * (ScoopHalfWidth + 0.22f), _squeezed * 0.5f, 0.16f);
-			Field.Deposit(at - right * (ScoopHalfWidth + 0.22f), _squeezed * 0.5f, 0.16f);
-			_squeezed = 0f;
-		}
+		PushMass = 0f;
 	}
 
 	/// <summary>World height of the lowest corner of the scoop's underside.</summary>
@@ -461,13 +353,6 @@ public partial class Shovel : Node3D
 		return low;
 	}
 
-	/// <summary>Leave the pushed pile where it is, as ordinary snow that settles.</summary>
-	void DropPush()
-	{
-		Field.CommitStamp();
-		Push = 0f;
-	}
-
 	/// <summary>Ignore toss presses for a moment (e.g. the button that just un-paused).</summary>
 	public void Hold(float seconds) => _cooldown = Mathf.Max(_cooldown, seconds);
 
@@ -477,11 +362,11 @@ public partial class Shovel : Node3D
 		Input.StartJoyVibration(GameState.ControllerDevice, Mathf.Clamp(weak, 0f, 1f), Mathf.Clamp(strong, 0f, 1f), seconds);
 	}
 
-	public void DebugLoad(float volume) => Load = volume;
+	public void DebugLoad(float mass) => Load = mass;
 
-	public void DebugToss(float volume)
+	public void DebugToss(float mass)
 	{
-		Load = volume;
+		Load = mass;
 		Toss(0.45f, 0f);
 	}
 
@@ -532,11 +417,14 @@ public partial class Shovel : Node3D
 	}
 
 	/// <summary>Throw speed for a wind-up amount: a tap flicks snow just aside, a full wind-up flings it.</summary>
-	float ThrowSpeed(float charge) =>
-		Mathf.Lerp(TapSpeed, FullSpeed, Mathf.SmoothStep(0f, 1f, charge)) * Spec.Throw * Gear.ThrowBonus;
+	float ThrowSpeed(float charge, float mass) =>
+		Mathf.Lerp(TapSpeed, FullSpeed, Mathf.SmoothStep(0f, 1f, charge)) * Spec.Throw * Gear.ThrowBonus * LoadFactor(mass);
+
+	/// <summary>A heavier load leaves the blade slower: a few kilos fly, a sleigh-full gets lobbed.</summary>
+	static float LoadFactor(float mass) => Mathf.Clamp(1.08f - 0.009f * mass, 0.6f, 1f);
 
 	/// <summary>Starting point and velocity of the snow for a throw (the middle of the spread).</summary>
-	void ThrowStart(float charge, float side, out Vector3 start, out Vector3 vel)
+	void ThrowStart(float charge, float side, float mass, out Vector3 start, out Vector3 vel)
 	{
 		Vector3 fwd = Player.FlatForward;
 		Vector3 right = Player.FlatRight;
@@ -544,7 +432,7 @@ public partial class Shovel : Node3D
 		Vector3 dir = (fwd * Mathf.Cos(yaw) + right * Mathf.Sin(yaw)).Normalized();
 		float ang = Mathf.Clamp(Mathf.DegToRad(36f) + Player.Pitch * 0.6f, Mathf.DegToRad(12f), Mathf.DegToRad(70f));
 		start = ReleasePoint() + dir * 0.2f + Vector3.Up * 0.25f;
-		vel = (dir * Mathf.Cos(ang) + Vector3.Up * Mathf.Sin(ang)) * ThrowSpeed(charge);
+		vel = (dir * Mathf.Cos(ang) + Vector3.Up * Mathf.Sin(ang)) * ThrowSpeed(charge, mass);
 	}
 
 	/// <summary>Where the blade is at the moment of release: the shovel's carrying pose.</summary>
@@ -560,16 +448,17 @@ public partial class Shovel : Node3D
 		_tossSide = side;
 		_tossPower = charge;
 		_cooldown = 0.3f;
-		float vol = Load;
+		float mass = Load;
 		Load = 0f;
-		Audio?.PlayWhoosh(vol > 0.001f ? 0.55f + 0.45f * charge : 0.35f + 0.25f * charge);
-		Rumble(0.15f + 0.2f * charge, vol > 0.001f ? (0.2f + 0.4f * charge) * (0.5f + 0.5f * Mathf.Clamp(vol / Capacity, 0f, 1f)) : 0.08f, 0.14f);
-		if (vol <= 0.001f) return;
+		bool any = mass > 0.1f;
+		Audio?.PlayWhoosh(any ? 0.55f + 0.45f * charge : 0.35f + 0.25f * charge);
+		Rumble(0.15f + 0.2f * charge, any ? (0.2f + 0.4f * charge) * (0.5f + 0.5f * Mathf.Clamp(mass / 20f, 0f, 1f)) : 0.08f, 0.14f);
+		if (!any) return;
 
-		ThrowStart(charge, side, out Vector3 start, out Vector3 baseVel);
+		ThrowStart(charge, side, mass, out Vector3 start, out Vector3 baseVel);
 		Vector3 right = Player.FlatRight;
 		Vector3 across = new Vector3(-baseVel.Z, 0, baseVel.X).Normalized();
-		int pieces = Mathf.Clamp(Mathf.RoundToInt(vol / 0.016f), 3, 14);   // bigger loads break into more clumps
+		int pieces = Mathf.Clamp(Mathf.RoundToInt(mass / 1.6f), 3, 16);   // bigger loads break into more clumps
 		var parent = GetTree().CurrentScene;
 		for (int n = 0; n < pieces; n++)
 		{
@@ -581,7 +470,7 @@ public partial class Shovel : Node3D
 			{
 				Field = Field,
 				Audio = Audio,
-				Volume = vol / pieces,
+				Mass = mass / pieces,
 				Velocity = vel,
 				Delay = n * 0.025f,
 			};
@@ -601,18 +490,20 @@ public partial class Shovel : Node3D
 		Apply(dt);
 		UpdatePreview(dt);
 
-		_loadMesh.Visible = Load > 0.0005f;
+		_loadMesh.Visible = Load > 0.05f;
 		float f = LoadFraction;
+		// A full scoop heaps up above the walls; the dome's peak is about twice its average height.
+		float peak = 1.2f * (0.65f * Spec.WallHeight + Spec.HeapHeight);
 		_loadMesh.Scale = new Vector3(
 			(0.8f + 0.15f * f) * Spec.HalfWidth / 0.25f,
-			(0.12f + 0.38f * f) * Spec.WallHeight / 0.15f * Mathf.Sqrt(Spec.Capacity / 0.07f),   // a big load heaps up high
+			(0.08f + 0.92f * f) * peak / 0.25f,
 			(0.62f + 0.14f * f) * Spec.Length / 0.4f);
 	}
 
 	/// <summary>Show where the snow in the scoop would land if you let go now.</summary>
 	void UpdatePreview(float dt)
 	{
-		bool show = _charging && Load > 0.001f && Player != null && Field != null;
+		bool show = _charging && Load > 0.1f && Player != null && Field != null;
 		float alpha = show ? Mathf.Clamp(_charge * 6f, 0f, 1f) * 0.75f : 0f;
 		_arcMat.AlbedoColor = _arcMat.AlbedoColor with { A = Mathf.Lerp(_arcMat.AlbedoColor.A, alpha, 1f - Mathf.Exp(-14f * dt)) };
 		bool visible = _arcMat.AlbedoColor.A > 0.01f && Player != null && Field != null;
@@ -622,7 +513,7 @@ public partial class Shovel : Node3D
 		if (!show) return;   // fading out: leave the last arc in place
 
 		// Fly a clump exactly as SnowClump will.
-		ThrowStart(_charge, _side, out Vector3 p, out Vector3 v);
+		ThrowStart(_charge, _side, Load, out Vector3 p, out Vector3 v);
 		_arcPath.Clear();
 		_arcPath.Add(p);
 		const float step = 1f / 60f;
@@ -651,7 +542,7 @@ public partial class Shovel : Node3D
 		Vector3 land = _arcPath[last];
 		bool wall = land.Z <= SnowField.MinZ + 0.16f && land.Y > Field.SurfaceHeight(land) + 0.05f;
 		float ground = Field.SurfaceHeight(land);
-		float r = Mathf.Clamp(Mathf.Pow(Load, 1f / 3f) * 2.2f, 0.55f, 1.15f);
+		float r = Mathf.Clamp(Mathf.Pow(Load / SnowField.LooseDensity, 1f / 3f) * 2.2f, 0.55f, 1.15f);
 		float pulse = 1f + 0.06f * Mathf.Sin(_jiggleT * 5f);
 		_landRing.GlobalTransform = new Transform3D(
 			wall ? Basis.FromEuler(new Vector3(Mathf.Pi / 2f, 0, 0)).Scaled(Vector3.One * r * pulse) : Basis.FromScale(Vector3.One * r * pulse),

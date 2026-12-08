@@ -8,6 +8,7 @@ public partial class Hud : CanvasLayer
 	Label _progressLabel;
 	ProgressBar _progress;
 	ProgressBar _load;
+	Label _loadKg;
 	Label _hint;
 	Label _message;
 	Control _pause;
@@ -74,6 +75,9 @@ public partial class Hud : CanvasLayer
 		_load = Bar(new Color(1, 1, 1, 0.12f), new Color(0.82f, 0.9f, 1f), 190, 6);
 		_load.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
 		shovelRow.AddChild(_load);
+		_loadKg = MakeLabel("", 14, new Color(Ink, 0.75f));
+		_loadKg.CustomMinimumSize = new Vector2(46, 0);
+		shovelRow.AddChild(_loadKg);
 		col.AddChild(shovelRow);
 		_tips = MakeLabel("", 15, new Color(Accent, 0.95f));
 		col.AddChild(_tips);
@@ -172,7 +176,11 @@ public partial class Hud : CanvasLayer
 		_progress.Value = fraction * 100f;
 	}
 
-	public void SetLoad(float fraction) => _load.Value = fraction * 100f;
+	public void SetLoad(float fraction, float kg)
+	{
+		_load.Value = fraction * 100f;
+		_loadKg.Text = kg >= 0.5f ? $"{Mathf.RoundToInt(kg)} kg" : "";
+	}
 
 	public override void _ExitTree() => Progress.Changed -= UpdateTips;
 

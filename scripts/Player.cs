@@ -103,11 +103,13 @@ public partial class Player : CharacterBody3D
 		Vector3 dir = FlatRight * input.X - FlatForward * input.Y;
 		if (dir.LengthSquared() > 1f) dir = dir.Normalized();
 
-		// Deep snow and a heavy shovel both slow you down a little.
+		// Wading through deep snow, carrying a heavy load and pushing a big pile all slow you down.
 		float depth = Field?.DepthAt(GlobalPosition) ?? 0f;
+		float footing = Field?.FootingAt(GlobalPosition) ?? 0f;
+		float wade = Mathf.Max(0f, depth - footing);   // the fluffy part your boots sink through
 		float speed = WalkSpeed * Gear.WalkBonus
-			* (1f - Mathf.Clamp(depth / 0.9f, 0f, 0.45f) * Gear.DeepSnowDrag)
-			* (1f - Mathf.Min(0.5f, 0.3f * Shovel.Spec.Weight) * Shovel.LoadFraction)
+			* (1f - Mathf.Clamp(wade / 0.5f, 0f, 0.45f) * Gear.DeepSnowDrag)
+			* (1f - Mathf.Clamp(Shovel.Load / 60f, 0f, 0.45f))
 			* (1f - 0.35f * Gear.WaxGlide * Shovel.PushFraction);
 
 		Vector3 v = Velocity;
@@ -126,11 +128,18 @@ public partial class Player : CharacterBody3D
 		if (step != _lastStep)
 		{
 			_lastStep = step;
-			if (hspeed > 0.4f) Audio?.PlayCrunch(0.45f + Mathf.Min(depth, 0.5f) * 1.4f);
+			if (hspeed > 0.4f)
+			{
+				Audio?.PlayCrunch(0.45f + Mathf.Min(depth, 0.5f) * 1.4f);
+				// Each step packs the snow under that boot down into a footprint.
+				float foot = (step & 1) == 0 ? 0.11f : -0.11f;
+				Vector3 heading = new Vector3(Velocity.X, 0, Velocity.Z);
+				Field?.PressBoot(GlobalPosition + FlatRight * foot + heading.Normalized() * 0.15f, heading);
+			}
 		}
 
-		// You stand on packed snow, so you rise a little over deep drifts and piles.
-		_lift = Mathf.Lerp(_lift, Mathf.Min(depth, 1.2f) * 0.4f, 1f - Mathf.Exp(-5f * dt));
+		// Your boots pack the snow until it holds you, so you stand a little higher on deep snow.
+		_lift = Mathf.Lerp(_lift, Mathf.Min(footing, 1.2f), 1f - Mathf.Exp(-5f * dt));
 		float bobY = -Mathf.Abs(Mathf.Sin(_bobPhase)) * 0.035f * _bobAmount;
 		float bobX = Mathf.Sin(_bobPhase) * 0.012f * _bobAmount;
 		_headBob = new Vector3(bobX, bobY, 0f);

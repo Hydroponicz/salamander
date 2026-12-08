@@ -414,7 +414,7 @@ public partial class Main : Node3D
 		_snowfall.GlobalPosition = _player.GlobalPosition + new Vector3(0, 12f, 0);
 
 		_hud.SetProgress(_field.ClearedFraction);
-		_hud.SetLoad(_player.Shovel.LoadFraction);
+		_hud.SetLoad(_player.Shovel.LoadFraction, _player.Shovel.Load);
 
 		PayTips();
 		if (!_complete && _field.ClearedFraction >= 0.97f)

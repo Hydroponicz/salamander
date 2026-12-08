@@ -14,7 +14,7 @@ public partial class DebugTools : Node
 	Hud _hud;
 	string _shot;
 	int _shotFrame = 120;
-	bool _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff, _catalog, _debugMenu, _padMenu;
+	bool _lookBack, _demo, _scrape, _toss, _title, _pad, _release, _scraps, _throw, _backoff, _catalog, _debugMenu, _padMenu;
 	float _turn = 0.35f;
 	float _charge = -1f, _side;
 	int _frame;
@@ -50,6 +50,7 @@ public partial class DebugTools : Node
 			else if (a == "--title") tools._title = true;
 			else if (a == "--pad") tools._pad = true;
 			else if (a == "--release") tools._release = true;
+			else if (a == "--lookback") tools._lookBack = true;
 			else if (a.StartsWith("--turn=")) tools._turn = a.Substring(7).ToFloat();
 			else if (a.StartsWith("--charge=")) tools._charge = a.Substring(9).ToFloat();
 			else if (a.StartsWith("--side=")) tools._side = a.Substring(7).ToFloat();
@@ -119,9 +120,21 @@ public partial class DebugTools : Node
 		if (_throw && _frame == 45) { Axis(JoyAxis.LeftY, -1f); Axis(JoyAxis.TriggerRight, 0f); Axis(JoyAxis.LeftX, 1f); Press(JoyButton.RightShoulder, true); }
 		if (_throw && _frame == 85) { Press(JoyButton.RightShoulder, false); Axis(JoyAxis.LeftX, 0f); }
 		if (_throw && _frame % 10 == 0 && _frame >= 40) GD.Print($"throw frame {_frame}: load={_player.Shovel.LoadFraction:P0} x={_player.GlobalPosition.X:F3} z={_player.GlobalPosition.Z:F3}");
-		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release) Axis(JoyAxis.TriggerRight, 0f); }
+		if (_shot != null && _frame == _shotFrame - 10) { Axis(JoyAxis.LeftY, 0f); if (_release || _lookBack) Axis(JoyAxis.TriggerRight, 0f); }
+		if (_lookBack && _shot != null && _frame % 5 == 0)
+		{
+			float pz = _player.GlobalPosition.Z;
+			var sb = new System.Text.StringBuilder($"profile frame {_frame} z={pz:F2} rows behind player-0.2/ahead-0.6/-1.0/-1.4:");
+			foreach (float dz in new[] { 0.2f, -0.6f, -1.0f, -1.4f })
+			{
+				sb.Append("\n   ");
+				for (int n = 0; n < 12; n++) sb.Append($" {_field.DepthAt(new Vector3(-3.0f + n * 0.1f, 0, pz + dz)) * 100f:F0}");
+			}
+			GD.Print(sb.ToString());
+		}
+		if (_lookBack && _shot != null && _frame == _shotFrame - 6) _player.SetLook(_player.Rotation.Y + Mathf.Pi, -0.5f);
 		if (_frame % 30 == 0)
-			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1} scooped={_player.Shovel.StatScooped * 1000f:F1}L shoved={_player.Shovel.StatShoved * 1000f:F1}L pressed={_player.Shovel.StatPressed * 1000f:F1}L");
+			GD.Print($"pad frame {_frame}: playing={GameState.Playing} controller={GameState.UsingController} pos={_player.GlobalPosition} load={_player.Shovel.LoadFraction:P0} cleared={_field.ClearedFraction:P1} scooped={_player.Shovel.StatScooped:F1}kg shoved={_player.Shovel.StatShoved:F1}kg load={_player.Shovel.Load:F1}kg push={_player.Shovel.PushMass:F1}kg total={_field.TotalMass():F1}kg");
 	}
 
 	/// <summary>
@@ -162,7 +175,7 @@ public partial class DebugTools : Node
 		for (int n = 0; n < 40; n++)
 		{
 			var p = new Vector3(rng.RandfRange(-4.2f, -1.3f), 0, rng.RandfRange(-2f, 6f));
-			_field.Deposit(p, rng.RandfRange(0.0008f, 0.003f), rng.RandfRange(0.1f, 0.2f));
+			_field.Deposit(p, rng.RandfRange(0.2f, 0.8f), rng.RandfRange(0.1f, 0.2f));
 		}
 	}
 
@@ -176,7 +189,7 @@ public partial class DebugTools : Node
 			for (float z = 8.6f; z >= -2f; z -= 0.05f)
 			{
 				load += _field.Scrape(new Vector3(x, 0, z), fwd, 0.29f, 0.09f);
-				if (load >= 0.045f * 0.98f)
+				if (load >= 10f)
 				{
 					_field.Deposit(new Vector3(-6.2f + GD.Randf() * 0.8f, 0, z), load, 0.26f);
 					load = 0f;

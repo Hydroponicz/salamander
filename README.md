@@ -34,18 +34,18 @@ The neighbours tip you $1 for every percent of the job you clear (counted once p
 and $25 more when it's all done. Spend tips in the **hardware catalog** (C / X, or from the
 pause screen). Your tips, shovels and upgrades are saved to `user://save.cfg`.
 
-| Shovel | Price | What it's good at |
-| --- | --- | --- |
-| Trusty Plastic | starter | Light and forgiving all-rounder |
-| Wide Pusher | $60 | Very wide, pushes big piles; small scoop, short throws |
-| Deep Scoop | $90 | Carries nearly twice as much per throw |
-| Steel-Edged Classic | $140 | Scrapes cleaner, winds up fast, throws furthest |
-| Sleigh Shovel | $240 | Huge scoop and push for moving mountains; heavy, short throws |
+| Shovel | Price | Holds | What it's good at |
+| --- | --- | --- | --- |
+| Trusty Plastic | starter | 12 kg | Light and forgiving all-rounder |
+| Wide Pusher | $60 | 11 kg | Very wide, clears broad lanes; shallow scoop, short throws |
+| Deep Scoop | $90 | 20 kg | Carries over half as much again per throw |
+| Steel-Edged Classic | $140 | 17 kg | Scrapes cleaner, winds up fast, throws furthest |
+| Sleigh Shovel | $240 | 46 kg | Huge scoop for moving mountains; a full load only gets lobbed a short way |
 
 | Upgrade | Levels | Effect |
 | --- | --- | --- |
 | Work Gloves | $25 / $50 / $90 | Throws go 8% further and wind up 10% faster per level |
-| Blade Wax | $30 / $60 | Pushing slows you less and sheds less snow off the ends |
+| Blade Wax | $30 / $60 | Pushing a big pile slows you down less |
 | Winter Boots | $35 / $70 | Deep snow slows you less; you walk 6% quicker per level |
 
 You can switch between shovels you own at any time from the catalog.
@@ -71,34 +71,49 @@ The pause screen has **Volume**, **Effects** and **Music** sliders. They are sav
 
 ## How it plays
 
-- **Deformable snow.** The yard is a 10 cm heightfield of snow, rendered as chunked meshes
-  that rebuild only where you dig. Cut edges stay crisp.
+- **Snow with real weight.** The yard is a 10 cm grid of snow, rendered as chunked meshes that
+  rebuild only where you dig. Every point knows how deep its snow is *and* how much it weighs,
+  so snow is never created or destroyed. It only gets moved, pushed, packed or thrown.
+  - Fresh snowfall is light and fluffy (about 120 kg/m³). Wind drifts by the house and fences
+    are denser, and the plow berm is heavy and chunky.
+  - Shovelled, pushed and thrown snow is denser (260–320 kg/m³).
+  - Your boots pack the snow underfoot into footprints (330 kg/m³), and you walk on top of
+    that packed layer.
+  - Packed snow looks a little greyer and smoother.
+  - Fresh, undisturbed snow is cohesive, so cut edges stay crisp. Loose snow slumps to a
+    steep angle of repose.
 - **A real shovel.** The shovel you see is the one that touches the snow, and it only touches
   the snow while you hold the shovel button. Snow only reacts where
   the underside of the scoop actually passes through it. Hold the button to lower the shovel, then
   look down at your work (about 35° or more) to set the blade on the ground. Look a little higher to
   skim just the top layer, or look ahead to lift it clear. The blade rests on the pavement and lawn
   instead of sinking into them.
-- **Snow goes in over the front edge.** Only snow the blade drives into with its open front
-  ends up in the scoop. Press the blade down onto snow and it squeezes out to the sides. Bump
-  snow with a side wall or the back of the scoop and it gets shoved along instead.
+- **The scoop holds what fits in it.** How much a shovel holds comes from the size of its
+  scoop, as a heaped scoopful in kilograms. Snow pressed into a scoop packs a little, so it holds
+  over twice its volume in fresh snow. Snow driven in over the front edge, or that the blade is
+  set down on, rides into the scoop. Bump snow with a side wall and it's shoved out to the side;
+  drag the back of the scoop through it and it's dragged along behind.
 - **Solid things stay solid.** Snow never ends up inside the house, fences, trees, posts or
   the snowman. Pushed and thrown snow piles up against them, and the shovel slides back toward
   you rather than passing through them.
-- **Scrape and push.** Walk with the blade down. The shovel fills up first.
-  After that, the extra snow builds into a soft ridge in front of the blade. The ridge is part of
-  the snow surface, so it blends in. It sheds snow off both sides as you walk, and when you let go
-  it stays where it is and settles.
-  Pushed up against a wall, post or trunk, the pile packs up only as high as snow will stand and
-  the rest squeezes out around the ends of the blade.
+- **Scrape and push.** Walk with the blade down. The scoop fills first. After that, the blade
+  bulldozes the snow: it piles up in front of the blade and travels with it, getting heavier as
+  you go. A big pile slows you down.
+  - Once the pile is about as tall as snow will stand, more snow tumbles off the ends of the
+    blade into windrows along your lane.
+  - Pushed up against a wall, post or trunk, the snow has nowhere to go but out around the ends
+    of the blade.
+  - Let go and the pile stays where it is and settles.
 - **Throw.** Hold the throw button to wind up: a tap flicks snow just aside, a full wind-up
   flings it across the yard. You plant your feet while winding up; steer left or right to throw
   over that shoulder.
   With snow in the scoop, a faint dotted arc and a ring show where it will land. Thrown snow
-  lands as a soft mound, and loose snow settles to a natural angle of repose.
+  lands as a soft mound. A heavier load leaves the blade slower: a few kilos fly, while a
+  sleigh-full gets lobbed.
 - **Working blade.** While the shovel button is held, your arms set the blade down on the
   ground and keep it at a shallow angle, so its front edge catches even thin leftover scraps.
-- **A heavy shovel feels heavy.** Deep drifts and a full blade slow you down a little.
+- **A heavy shovel feels heavy.** Wading through fluffy snow, carrying a full scoop (by its
+  weight in kg) and pushing a big pile all slow you down.
 - **Procedural audio.** Wind, the scrape of the blade, footstep crunches, landing thumps and a
   gentle music-box melody are all generated in code. There are no audio files.
 - The snowplow has left a berm across the end of the driveway, of course.
@@ -146,7 +161,7 @@ godot --path . -- --demo --pose=-1,0,9.5,0.35,-0.45 --screenshot=shot.png --fram
 ```
 
 `--pose=x,y,z,yaw,pitch`, `--demo` (shovels part of the driveway), `--scrape`, `--toss`,
-`--title`, `--money=<n>` (start with n tips), `--shovel=<id>` (buy and use pusher, deep, steel or sleigh), `--catalog` (open the catalog), `--debugmenu` (open the debug menu), `--padmenu` (drive the debug menu with a simulated controller), `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: push into the garage, step back, empty the scoop, scrape the door again, step back and print how much snow is left at the wall), `--release` (let go of RT at the end), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
+`--title`, `--money=<n>` (start with n tips), `--shovel=<id>` (buy and use pusher, deep, steel or sleigh), `--catalog` (open the catalog), `--debugmenu` (open the debug menu), `--padmenu` (drive the debug menu with a simulated controller), `--pad` (simulated gamepad input), `--throw` (with `--pad`: wind up and throw to the right), `--charge=<0..1>` / `--side=<-1..1>` (hold a wind-up to show the aiming arc), `--scraps` (thin leftover bits on a cleared driveway), `--backoff` (with `--pad`: push into the garage, step back, empty the scoop, scrape the door again, step back and print how much snow is left at the wall), `--release` (let go of RT at the end), `--lookback` (with `--pad`: let go and turn around before the screenshot, printing the lane's depth profile), `--turn=<x>` (right-stick turn during `--pad`), `--screenshot=<png>` and `--frames=<n>`.
 
 ## Branches
 

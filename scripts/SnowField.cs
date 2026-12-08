@@ -3,10 +3,16 @@ using Godot;
 namespace SnowDay;
 
 /// <summary>
-/// A deformable heightfield of snow covering the yard. Heights are stored per grid point
-/// (in metres of snow above the ground) and rendered as a set of chunk meshes that are
-/// rebuilt only when touched. Snow that gets pushed or thrown is marked "loose" and slumps
-/// to a natural angle of repose; undisturbed snow keeps the crisp walls you cut into it.
+/// A deformable field of snow covering the yard. Each grid point stores how deep the snow is
+/// (m) and how much it weighs (kg per m² of ground), so its density is mass / depth. Snow is
+/// never created or destroyed: a blade carries it, pushes it ahead or shoves it aside; boots pack
+/// it down; thrown snow lands somewhere. Fresh snowfall is light and fluffy (~120 kg/m³), wind
+/// drifts and the plow berm are denser, and disturbed snow settles at ~260 kg/m³.
+/// <para>
+/// Snow that gets pushed or thrown is marked "loose" and slumps to a natural angle of repose;
+/// undisturbed snow is cohesive and keeps the crisp walls you cut into it. The field is rendered
+/// as chunk meshes that are rebuilt only when touched.
+/// </para>
 /// </summary>
 public partial class SnowField : Node3D
 {
@@ -15,7 +21,16 @@ public partial class SnowField : Node3D
 	const int ChunkCells = 20;
 	const float VisibleThreshold = 0.016f;   // thinner snow than this is hidden
 	const float ClearedThreshold = 0.025f;   // goal points thinner than this count as clear
-	const float ReposeStep = 0.07f;          // max height difference between neighbours for loose snow
+	const float ReposeStep = 0.11f;          // max height difference between neighbours for loose snow (~48°: shovelled snow is sticky)
+
+	// Densities (kg/m³).
+	public const float FreshDensity = 120f;   // newly fallen snow
+	public const float LooseDensity = 260f;   // snow that has been shovelled, pushed or thrown
+	public const float PackedDensity = 330f;  // snow under a boot
+	public const float PushedDensity = 320f;  // snow bulldozed along in front of a blade gets squeezed together
+	public const float ScoopDensity = 280f;   // snow riding in a scoop gets pressed together a bit
+	/// <summary>Pushed snow won't stand much taller than this ahead of the blade: it tumbles off the ends instead.</summary>
+	const float MaxPileHeight = 0.4f;
 
 	// Yard layout (world units, metres). Kept here so the world builder and gameplay agree.
 	public const float MinX = -13f, MaxX = 13f;
@@ -28,8 +43,11 @@ public partial class SnowField : Node3D
 	readonly int _cellsX = Mathf.RoundToInt((MaxX - MinX) / Cell);
 	readonly int _cellsZ = Mathf.RoundToInt((MaxZ - MinZ) / Cell);
 	int _px, _pz;
-	float[] _h;
-	float[] _loose;
+	float[] _h;      // depth (m)
+	float[] _m;      // mass (kg per m² of ground)
+	float[] _loose;  // depth of the loose top layer that can slump (m)
+	bool[] _blocked; // under the blade right now: settling snow can't flow in there
+	readonly System.Collections.Generic.List<int> _blockedIdx = new();
 	bool[] _goal;
 	int[] _goalIdx;
 	bool[] _solid;   // grid points inside solid objects: no snow can be there
@@ -81,6 +99,8 @@ public partial class SnowField : Node3D
 		_px = _cellsX + 1;
 		_pz = _cellsZ + 1;
 		_h = new float[_px * _pz];
+		_m = new float[_px * _pz];
+		_blocked = new bool[_px * _pz];
 		_loose = new float[_px * _pz];
 		_goal = new bool[_px * _pz];
 		_solid = new bool[_px * _pz];
@@ -185,21 +205,28 @@ public partial class SnowField : Node3D
 		for (int i = 0; i < _px; i++)
 		{
 			float x = MinX + i * Cell, z = MinZ + j * Cell;
-			_h[Idx(i, j)] = _solid[Idx(i, j)] ? 0f : InitialHeight(x, z, broad, fine);
-			_loose[Idx(i, j)] = 0f;
+			int k = Idx(i, j);
+			float rho = FreshDensity;
+			_h[k] = _solid[k] ? 0f : InitialSnow(x, z, broad, fine, out rho);
+			_m[k] = _h[k] * rho;
+			_loose[k] = 0f;
 		}
 		_relaxActive = false;
 		MarkAllDirty();
 		Recount();
 	}
 
-	static float InitialHeight(float x, float z, FastNoiseLite broad, FastNoiseLite fine)
+	/// <summary>Depth (m) and density (kg/m³) of the overnight snow at a point.</summary>
+	static float InitialSnow(float x, float z, FastNoiseLite broad, FastNoiseLite fine, out float rho)
 	{
+		rho = FreshDensity + 12f * fine.GetNoise2D(x * 0.7f, z * 0.7f);
 		if (z > StreetZ + 1.25f) return 0f; // the plow has been by
 
 		float h = 0.27f + 0.045f * broad.GetNoise2D(x, z) + 0.012f * fine.GetNoise2D(x, z);
-		h += 0.2f * Mathf.Exp(-(z - MinZ) / 1.1f);                 // drift against the house and back fence
-		h += 0.14f * Mathf.Exp(-(MaxX - Mathf.Abs(x)) / 0.9f);     // drifts along the side fences
+		float drift = 0.2f * Mathf.Exp(-(z - MinZ) / 1.1f)          // drift against the house and back fence
+			+ 0.14f * Mathf.Exp(-(MaxX - Mathf.Abs(x)) / 0.9f);     // drifts along the side fences
+		h += drift;
+		rho += 450f * drift;   // wind packs drifts harder than the open snow
 
 		if (z > StreetZ - 0.1f)
 		{
@@ -207,6 +234,7 @@ public partial class SnowField : Node3D
 			float t = Mathf.Clamp((z - (StreetZ - 0.1f)) / 1.35f, 0f, 1f);
 			float bump = Mathf.Sin(t * Mathf.Pi);
 			h = Mathf.Lerp(h, 0f, t) + bump * (0.36f + 0.1f * broad.GetNoise2D(x * 3f, 7f));
+			rho = Mathf.Lerp(rho, 420f, Mathf.Clamp(bump * 1.5f, 0f, 1f));   // heavy, chunky plow snow
 		}
 		return Mathf.Max(h, 0f);
 	}
@@ -235,6 +263,48 @@ public partial class SnowField : Node3D
 		return street ? 0f : 0.24f;
 	}
 
+	/// <summary>
+	/// How high you stand on the snow at a world position: the snow under a boot packs down until
+	/// it's firm enough to hold you.
+	/// </summary>
+	public float FootingAt(Vector3 p)
+	{
+		if (!Contains(p)) return 0f;
+		int i = Mathf.Clamp(Mathf.RoundToInt((p.X - MinX) / Cell), 0, _px - 1);
+		int j = Mathf.Clamp(Mathf.RoundToInt((p.Z - MinZ) / Cell), 0, _pz - 1);
+		int k = Idx(i, j);
+		return Mathf.Min(_h[k], _m[k] / PackedDensity);
+	}
+
+	/// <summary>Mass (kg) of loose snow in a box ahead of a blade: the pile you're pushing.</summary>
+	public float LooseMassAhead(Vector3 front, Vector3 forward, float halfWidth, float depth)
+	{
+		forward.Y = 0;
+		forward = forward.Normalized();
+		var right = new Vector3(-forward.Z, 0, forward.X);
+		GridBounds(front + forward * (depth * 0.5f), depth * 0.5f + halfWidth, out int i0, out int i1, out int j0, out int j1);
+		float mass = 0f;
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			int k = Idx(i, j);
+			if (_loose[k] <= 1e-4f || _h[k] <= 1e-4f) continue;
+			var d = new Vector3(MinX + i * Cell - front.X, 0, MinZ + j * Cell - front.Z);
+			float u = d.Dot(forward);
+			if (u < -Cell || u > depth || Mathf.Abs(d.Dot(right)) > halfWidth) continue;
+			mass += _loose[k] * (_m[k] / _h[k]) * CellArea;
+		}
+		return mass;
+	}
+
+	/// <summary>Total mass of snow in the yard (kg): handy for checking nothing is lost.</summary>
+	public float TotalMass()
+	{
+		double sum = 0;
+		foreach (float m in _m) sum += m;
+		return (float)(sum * CellArea);
+	}
+
 	/// <summary>Height of the solid ground (lawn, pavement or the packed snow beyond the yard).</summary>
 	public float GroundHeight(Vector3 p) => Contains(p) ? 0.012f : SurfaceHeight(p);
 
@@ -259,68 +329,223 @@ public partial class SnowField : Node3D
 	}
 
 	/// <summary>
-	/// Cut away all snow above the underside of a (possibly tilted) blade. The blade is a
-	/// rectangle on the plane through <paramref name="center"/> with normal <paramref name="up"/>,
-	/// spanning ±<paramref name="halfWidth"/> along <paramref name="across"/> and
+	/// Run a (possibly tilted) blade through the snow. The blade is a rectangle on the plane
+	/// through <paramref name="center"/> with normal <paramref name="up"/>, spanning
+	/// ±<paramref name="halfWidth"/> along <paramref name="across"/> and
 	/// [<paramref name="backMin"/>, <paramref name="backMax"/>] along <paramref name="back"/>.
-	/// Snow is cut down to <paramref name="bite"/> below the blade (never below the ground).
-	/// Returns the volume removed in m³.
-	/// <para>
-	/// <paramref name="scooped"/> is the part that came in through the open front edge: snow at a
-	/// point that, last tick, lay ahead of the blade's front edge. Snow the blade came down on from
-	/// above, or ran into with a side wall or its back, is not scooped.
-	/// </para>
+	/// Snow above its underside (down to <paramref name="bite"/> below it, never below the ground)
+	/// has to go somewhere, and where depends on how the blade met it:
+	/// <list type="bullet">
+	/// <item>through the open front edge, or the blade set down on it: it rides into the scoop,
+	/// up to <paramref name="room"/> kg; once the scoop is full it's bulldozed along ahead of the
+	/// front edge, so a pile builds up in front of the blade and travels with it;</item>
+	/// <item>hit by a side wall: it's shoved out beside the blade;</item>
+	/// <item>hit by the back wall (pulling the shovel back): it's dragged along behind.</item>
+	/// </list>
+	/// Snow that can't go where it's pushed (a wall, a post, the edge of the yard, or a pile
+	/// already as tall as snow will stand) squeezes out around the ends of the blade instead.
+	/// Nothing is lost: every kilogram cut ends up in the scoop or back in the field.
 	/// </summary>
+	/// <returns>Mass of snow the blade moved (kg).</returns>
 	public float CutUnderBlade(Vector3 center, Vector3 up, Vector3 across, Vector3 back,
 		float halfWidth, float backMin, float backMax, float bite,
-		BladeFrame? previous, out float scooped, out float pressed)
+		BladeFrame? previous, float room, out float scooped, out float shoved)
 	{
-		scooped = pressed = 0f;
+		scooped = shoved = 0f;
+		ReleaseBlade();
 		if (up.Y < 0.2f) return 0f;
 		float reach = halfWidth + Mathf.Max(Mathf.Abs(backMin), Mathf.Abs(backMax)) + WallReach + Cell;
 		GridBounds(center, reach, out int i0, out int i1, out int j0, out int j1);
 		if (i0 > i1 || j0 > j1) return 0f;
 
+		var frame = new BladeFrame { Center = center, Up = up, Across = across, Back = back };
 		float moved = 0f;
+		_pushed.Clear();
 		int ci0 = int.MaxValue, ci1 = -1, cj0 = int.MaxValue, cj1 = -1;
 		for (int j = j0; j <= j1; j++)
 		for (int i = i0; i <= i1; i++)
 		{
 			float x = MinX + i * Cell, z = MinZ + j * Cell;
+			if (!frame.Local(x, z, out float a, out float bk)) continue;
+			int k = Idx(i, j);
+			if (!UnderBlade(k, a, bk, halfWidth, backMin, backMax)) continue;
+			_blocked[k] = true;
+			_blockedIdx.Add(k);
+
 			// Height of the blade's underside directly above this grid point.
 			float y = center.Y - (up.X * (x - center.X) + up.Z * (z - center.Z)) / up.Y;
-			var d = new Vector3(x, y, z) - center;
-			float a = d.Dot(across), bk = d.Dot(back);
-			if (Mathf.Abs(a) > halfWidth || bk < backMin - WallReach || bk > backMax) continue;
-			int k = Idx(i, j);
-			// Just ahead of the front edge only counts where it's tucked against a wall.
-			if (bk < backMin && !_nearWall[k]) continue;
-
 			float floor = Mathf.Max(0f, y - bite);
 			if (_h[k] <= floor) continue;
-			float cut = (_h[k] - floor) * CellArea;
-			moved += cut;
-			// Where was this spot relative to the blade last tick? Ahead of the front edge: the
-			// blade slid into it, so it rides up into the scoop. Already under the blade: the blade
-			// came down on it, which just packs it down. Beside or behind: a wall hit it.
-			if (previous is BladeFrame prev && prev.Local(x, z, out float pa, out float pb))
-			{
-				if (pb < backMin) scooped += cut;
-				else if (Mathf.Abs(pa) <= halfWidth + Cell && pb <= backMax + Cell) pressed += cut;
-			}
-			else pressed += cut;
+			// The column is cut at the blade: the part above goes, carrying its share of the mass.
+			float cutMass = (_h[k] - floor) / _h[k] * _m[k] * CellArea;
+			_m[k] = floor > 0f ? _m[k] - cutMass / CellArea : 0f;
 			_h[k] = floor;
 			_loose[k] = Mathf.Min(_loose[k], floor);
+			moved += cutMass;
 			ci0 = Mathf.Min(ci0, i); ci1 = Mathf.Max(ci1, i);
 			cj0 = Mathf.Min(cj0, j); cj1 = Mathf.Max(cj1, j);
+
+			// Where was this spot relative to the blade last tick? Ahead of the front edge (or
+			// already under the blade, which came down on it): it rides up into the scoop. Beside
+			// or behind: a side wall or the back wall ran into it.
+			var dir = Push.Ahead;
+			if (previous is BladeFrame prev && prev.Local(x, z, out float pa, out float pb))
+			{
+				bool front = pb < backMin || (Mathf.Abs(pa) <= halfWidth + Cell && pb <= backMax + Cell);
+				if (!front) dir = Mathf.Abs(pa) > halfWidth ? (pa > 0f ? Push.Right : Push.Left) : Push.Behind;
+			}
+			if (dir == Push.Ahead)
+			{
+				float take = Mathf.Min(cutMass, room);
+				room -= take;
+				scooped += take;
+				cutMass -= take;
+			}
+			if (cutMass > 1e-6f) _pushed.Add((k, a, bk, dir, cutMass));
 		}
 		if (moved > 0f) MarkDirty(ci0, ci1, cj0, cj1);
+
+		// Everything that didn't fit in the scoop is put back down just outside the blade.
+		foreach (var (k, a, bk, dir, mass) in _pushed)
+		{
+			shoved += mass;
+			int to = PushTarget(frame, a, bk, dir, halfWidth, backMin, backMax, mass);
+			AddSnow(to >= 0 ? to : k, mass, PushedDensity);
+		}
 		return moved;
 	}
 
+	enum Push { Ahead, Left, Right, Behind }
+	readonly System.Collections.Generic.List<(int k, float a, float bk, Push dir, float mass)> _pushed = new();
+
+	/// <summary>Is grid point <paramref name="k"/> (at blade coordinates a, bk) under the blade?</summary>
+	bool UnderBlade(int k, float a, float bk, float halfWidth, float backMin, float backMax)
+	{
+		if (Mathf.Abs(a) > halfWidth || bk > backMax) return false;
+		// Just ahead of the front edge only counts where it's tucked against a wall: the blade is
+		// stopped a little short of walls, but its edge scrapes right into the corner.
+		return bk >= backMin || (bk >= backMin - WallReach && _nearWall[k]);
+	}
+
 	/// <summary>
-	/// Remove all snow under an oriented blade rectangle and return its volume in m³.
-	/// The shovel decides where that snow goes (onto the blade, or into the pile it pushes).
+	/// The grid point just outside the blade where snow pushed in direction <paramref name="dir"/>
+	/// from (a, bk) ends up, or -1 if there's nowhere for it to go.
+	/// </summary>
+	int PushTarget(BladeFrame frame, float a, float bk, Push dir, float halfWidth, float backMin, float backMax, float mass)
+	{
+		float side = a >= 0f ? 1f : -1f;
+		int best = -1;
+		float bestH = float.MaxValue;
+		// Try where it's pushed first, then the ways it could squeeze out instead.
+		for (int option = 0; option < 3; option++)
+		{
+			Push d = dir;
+			if (option > 0)
+			{
+				if (dir == Push.Ahead || dir == Push.Behind) d = option == 1 ? (side > 0f ? Push.Right : Push.Left) : (side > 0f ? Push.Left : Push.Right);
+				else d = option == 1 ? Push.Ahead : (dir == Push.Left ? Push.Right : Push.Left);
+			}
+			// Snow tumbling off the end of a pile rolls out a little way, clear of the blade's path.
+			float spill = d != dir && dir == Push.Ahead ? 0.12f : 0f;
+			for (int n = 0; n < 3; n++)
+			{
+				float step = 0.06f + spill + n * Cell;
+				float ta = a, tb = bk;
+				switch (d)
+				{
+					case Push.Ahead: tb = backMin - step; break;
+					case Push.Behind: tb = backMax + step; break;
+					case Push.Left: ta = -halfWidth - step; tb = Mathf.Max(bk, backMin); break;
+					case Push.Right: ta = halfWidth + step; tb = Mathf.Max(bk, backMin); break;
+				}
+				Vector3 w = frame.Center + frame.Across * ta + frame.Back * tb;
+				int i = Mathf.RoundToInt((w.X - MinX) / Cell), j = Mathf.RoundToInt((w.Z - MinZ) / Cell);
+				if (i < 0 || j < 0 || i >= _px || j >= _pz) break;   // the edge of the yard
+				int k = Idx(i, j);
+				if (_solid[k]) break;                                 // a wall or post in the way
+				if (!frame.Local(MinX + i * Cell, MinZ + j * Cell, out float la, out float lb)) break;
+				if (UnderBlade(k, la, lb, halfWidth, backMin, backMax)) continue;
+				float after = _h[k] + mass / CellArea / PushedDensity;
+				if (after <= MaxPileHeight) return k;
+				if (_h[k] < bestH) { bestH = _h[k]; best = k; }
+				break;   // the pile here is as tall as it gets: try squeezing out somewhere else
+			}
+		}
+		return best;
+	}
+
+	/// <summary>
+	/// Add <paramref name="mass"/> kg of loose snow, at a given density, around one grid point:
+	/// half on it and the rest on its open neighbours, so it lands as a lump rather than a spike.
+	/// </summary>
+	void AddSnow(int k, float mass, float density)
+	{
+		int i = k % _px, j = k / _px;
+		float total = 2f;
+		for (int n = 0; n < 4; n++)
+			if (OpenNeighbour(i, j, n, out _)) total += 0.5f;
+		AddAt(k, mass * 2f / total, density);
+		for (int n = 0; n < 4; n++)
+			if (OpenNeighbour(i, j, n, out int nk)) AddAt(nk, mass * 0.5f / total, density);
+		MarkDirty(i - 1, i + 1, j - 1, j + 1);
+		WakeRelax(i - 1, i + 1, j - 1, j + 1);
+	}
+
+	bool OpenNeighbour(int i, int j, int n, out int k)
+	{
+		int ii = i + (n == 0 ? -1 : n == 1 ? 1 : 0), jj = j + (n == 2 ? -1 : n == 3 ? 1 : 0);
+		k = -1;
+		if (ii < 0 || jj < 0 || ii >= _px || jj >= _pz) return false;
+		k = Idx(ii, jj);
+		return !_solid[k] && !_blocked[k];
+	}
+
+	void AddAt(int k, float mass, float density)
+	{
+		float dh = mass / CellArea / density;
+		_h[k] += dh;
+		_m[k] += mass / CellArea;
+		_loose[k] += dh;
+	}
+
+	/// <summary>The blade has lifted: settling snow may flow back where it was.</summary>
+	public void ReleaseBlade()
+	{
+		foreach (int k in _blockedIdx) _blocked[k] = false;
+		_blockedIdx.Clear();
+	}
+
+	/// <summary>
+	/// A boot coming down: the snow under it packs firm (its mass stays, its depth shrinks),
+	/// leaving a footprint.
+	/// </summary>
+	public void PressBoot(Vector3 p, Vector3 forward)
+	{
+		forward.Y = 0;
+		if (forward.LengthSquared() < 1e-6f) return;
+		forward = forward.Normalized();
+		var right = new Vector3(-forward.Z, 0, forward.X);
+		GridBounds(p, 0.2f, out int i0, out int i1, out int j0, out int j1);
+		bool any = false;
+		for (int j = j0; j <= j1; j++)
+		for (int i = i0; i <= i1; i++)
+		{
+			var d = new Vector3(MinX + i * Cell - p.X, 0, MinZ + j * Cell - p.Z);
+			float u = d.Dot(forward) / 0.16f, v = d.Dot(right) / 0.075f;
+			if (u * u + v * v > 1f) continue;
+			int k = Idx(i, j);
+			float packed = _m[k] / PackedDensity;
+			if (packed >= _h[k] - 0.003f) continue;
+			_h[k] = packed;
+			_loose[k] = Mathf.Min(_loose[k], packed);
+			any = true;
+		}
+		if (any) MarkDirty(i0, i1, j0, j1);
+	}
+
+	/// <summary>
+	/// Remove all snow under an oriented blade rectangle and return its mass in kg.
+	/// (A quick, simple version used by the scripted demo.)
 	/// </summary>
 	public float Scrape(Vector3 center, Vector3 forward, float halfWidth, float halfDepth)
 	{
@@ -340,128 +565,17 @@ public partial class SnowField : Node3D
 			if (Mathf.Abs(d.Dot(forward)) > halfDepth || Mathf.Abs(d.Dot(right)) > halfWidth) continue;
 			int k = Idx(i, j);
 			if (_h[k] <= 0f) continue;
-			moved += _h[k] * CellArea;
+			moved += _m[k] * CellArea;
 			_h[k] = 0f;
+			_m[k] = 0f;
 			_loose[k] = 0f;
 		}
 		if (moved > 0f) MarkDirty(i0, i1, j0, j1);
 		return moved;
 	}
 
-	// ---------------------------------------------------------------- pushed berm
-
-	// The snow being pushed is written into the field as a temporary "stamp" just ahead of the
-	// blade. Each frame it is lifted back out, the blade scrapes, and the stamp is written again at
-	// the new position, so the pile moves smoothly and looks like part of the snow around it.
-	readonly System.Collections.Generic.List<int> _stampIdx = new();
-	readonly System.Collections.Generic.List<float> _stampAmt = new();
-	int _si0, _si1, _sj0, _sj1;
-
-	/// <summary>Remove the berm written by the last <see cref="StampBerm"/>.</summary>
-	public void Unstamp()
-	{
-		if (_stampIdx.Count == 0) return;
-		for (int n = 0; n < _stampIdx.Count; n++)
-		{
-			int k = _stampIdx[n];
-			_h[k] = Mathf.Max(0f, _h[k] - _stampAmt[n]);
-			_loose[k] = Mathf.Min(_loose[k], _h[k]);
-		}
-		MarkDirty(_si0, _si1, _sj0, _sj1);
-		_stampIdx.Clear();
-		_stampAmt.Clear();
-	}
-
-	/// <summary>Turn the current berm into ordinary snow that can settle (when you stop pushing).</summary>
-	public void CommitStamp()
-	{
-		if (_stampIdx.Count == 0) return;
-		for (int n = 0; n < _stampIdx.Count; n++)
-		{
-			int k = _stampIdx[n];
-			_loose[k] = Mathf.Min(_h[k], _loose[k] + _stampAmt[n]);
-		}
-		WakeRelax(_si0, _si1, _sj0, _sj1);
-		_stampIdx.Clear();
-		_stampAmt.Clear();
-	}
-
-	/// <summary>The tallest a pushed pile can stand in front of the blade (a full free berm is ~0.28 m).</summary>
-	const float MaxBermRise = 0.32f;
-
-	/// <summary>
-	/// Write <paramref name="volume"/> m³ of snow as a berm piled against the front of the blade:
-	/// a soft rounded ridge just ahead of the blade that tapers forward and around its ends.
-	/// <para>
-	/// Walls, posts, trunks and the edge of the yard block part of that ridge. The snow that would
-	/// have gone there packs into the room that is left, but only up to a natural height; what
-	/// doesn't fit is returned, for the shovel to squeeze out around the ends of the blade.
-	/// </para>
-	/// </summary>
-	/// <returns>Volume (m³) that did not fit.</returns>
-	public float StampBerm(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
-	{
-		Unstamp();
-		if (volume <= 1e-5f) return 0f;
-		return StampBermAt(bladeCenter, forward, halfWidth, frontOffset, volume);
-	}
-
-	float StampBermAt(Vector3 bladeCenter, Vector3 forward, float halfWidth, float frontOffset, float volume)
-	{
-		forward.Y = 0;
-		forward = forward.Normalized();
-		var right = new Vector3(-forward.Z, 0, forward.X);
-
-		float length = Mathf.Clamp(0.2f + 0.75f * Mathf.Pow(volume, 1f / 3f), 0.22f, 0.75f);
-		float peak = 0.38f * length;
-		float sideFall = 0.15f + 0.35f * length;
-		float maxU = length * 2.4f;
-		float maxV = halfWidth + sideFall * 2.5f;
-		Vector3 origin = bladeCenter + forward * frontOffset;
-		GridBounds(origin + forward * (maxU * 0.5f), maxU * 0.5f + maxV, out int i0, out int i1, out int j0, out int j1);
-		if (i0 > i1 || j0 > j1) return volume;
-
-		float sum = 0f, maxW = 0f, scale = 0f;
-		for (int pass = 0; pass < 2; pass++)
-		{
-			if (pass == 1)
-			{
-				if (sum <= 0f) return volume; // no room at all: it all squeezes out
-				scale = Mathf.Min(volume / (sum * CellArea), MaxBermRise / maxW);
-			}
-			for (int j = j0; j <= j1; j++)
-			for (int i = i0; i <= i1; i++)
-			{
-				var d = new Vector3(MinX + i * Cell - origin.X, 0, MinZ + j * Cell - origin.Z);
-				float u = d.Dot(forward);
-				if (u < 0f || u > maxU) continue;
-				float v = Mathf.Abs(d.Dot(right));
-				if (v > maxV) continue;
-				// Rises from the blade edge, crests a little ahead, then tapers off forward.
-				float along = (u / peak) * Mathf.Exp(1f - u / peak);
-				float over = Mathf.Max(0f, v - halfWidth) / sideFall;
-				float w = along * Mathf.Exp(-over * over);
-				if (w < 1e-3f) continue;
-				int kk = Idx(i, j);
-				if (_solid[kk]) continue;
-				// Blocked if an object stands between the blade and this point.
-				float bx = origin.X + right.X * d.Dot(right), bz = origin.Z + right.Z * d.Dot(right);
-				if (!ClearPath(bx, bz, MinX + i * Cell, MinZ + j * Cell)) continue;
-				if (pass == 0) { sum += w; maxW = Mathf.Max(maxW, w); continue; }
-				int k = Idx(i, j);
-				float add = w * scale;
-				_h[k] += add;
-				_stampIdx.Add(k);
-				_stampAmt.Add(add);
-			}
-		}
-		_si0 = i0; _si1 = i1; _sj0 = j0; _sj1 = j1;
-		MarkDirty(i0, i1, j0, j1);
-		return Mathf.Max(0f, volume - scale * sum * CellArea);
-	}
-
-	/// <summary>Drop a clump of snow, spread in a soft mound.</summary>
-	public void Deposit(Vector3 center, float volume, float radius)
+	/// <summary>Drop <paramref name="mass"/> kg of snow, spread in a soft mound.</summary>
+	public void Deposit(Vector3 center, float mass, float radius)
 	{
 		GridBounds(center, radius * 1.8f, out int i0, out int i1, out int j0, out int j1);
 		if (i0 > i1 || j0 > j1) return;
@@ -476,15 +590,17 @@ public partial class SnowField : Node3D
 		for (int i = i0; i <= i1; i++)
 			sum += DepositWeight(i, j, center, from, inv);
 		if (sum <= 1e-6f) return;
-		float scale = volume / sum / CellArea;
+		float scale = mass / sum / CellArea;   // kg per m² per unit weight
 		for (int j = j0; j <= j1; j++)
 		for (int i = i0; i <= i1; i++)
 		{
 			float add = DepositWeight(i, j, center, from, inv) * scale;
 			if (add <= 0f) continue;
 			int k = Idx(i, j);
-			_h[k] += add;
-			_loose[k] += add;
+			float dh = add / LooseDensity;
+			_h[k] += dh;
+			_m[k] += add;
+			_loose[k] += dh;
 		}
 		MarkDirty(i0, i1, j0, j1);
 		WakeRelax(i0, i1, j0, j1);
@@ -581,13 +697,16 @@ public partial class SnowField : Node3D
 
 	float Slump(int from, int to)
 	{
-		if (_solid[to]) return 0f;
+		if (_solid[to] || _blocked[to]) return 0f;
 		float diff = _h[from] - _h[to];
 		if (diff <= ReposeStep) return 0f;
 		float amt = Mathf.Min((diff - ReposeStep) * 0.25f, _loose[from]);
 		if (amt <= 0f) return 0f;
-		_h[from] -= amt; _loose[from] -= amt;
-		_h[to] += amt; _loose[to] += amt;
+		// The slice that slides carries its share of the column's mass.
+		float mass = _m[from] * amt / _h[from];
+		_h[from] -= amt; _loose[from] -= amt; _m[from] -= mass;
+		if (_h[from] <= 1e-6f) { _h[from] = 0f; _m[from] = 0f; _loose[from] = 0f; }
+		_h[to] += amt; _loose[to] += amt; _m[to] += mass;
 		return amt;
 	}
 
@@ -609,6 +728,7 @@ public partial class SnowField : Node3D
 		foreach (int k in _goalIdx)
 		{
 			_h[k] = 0f;
+			_m[k] = 0f;
 			_loose[k] = 0f;
 		}
 		MarkAllDirty();
@@ -681,6 +801,7 @@ public partial class SnowField : Node3D
 		int vx = nx + 1, vz = nz + 1;
 		var verts = new Vector3[vx * vz];
 		var norms = new Vector3[vx * vz];
+		var colors = new Color[vx * vz];
 		for (int j = 0; j < vz; j++)
 		for (int i = 0; i < vx; i++)
 		{
@@ -690,6 +811,10 @@ public partial class SnowField : Node3D
 			float hl = DisplayY(gi - 1, gj), hr = DisplayY(gi + 1, gj);
 			float hd = DisplayY(gi, gj - 1), hu = DisplayY(gi, gj + 1);
 			norms[v] = new Vector3(hl - hr, 2f * Cell, hd - hu).Normalized();
+			// Red channel: how packed the snow is, so trodden and shovelled snow looks firmer.
+			int k = Idx(Mathf.Min(gi, _px - 1), Mathf.Min(gj, _pz - 1));
+			float rho = _h[k] > 1e-4f ? _m[k] / _h[k] : FreshDensity;
+			colors[v] = new Color(Mathf.Clamp((rho - 150f) / 220f, 0f, 1f), 0f, 0f);
 		}
 
 		var idx = new int[nx * nz * 6];
@@ -706,6 +831,7 @@ public partial class SnowField : Node3D
 		arrays.Resize((int)Mesh.ArrayType.Max);
 		arrays[(int)Mesh.ArrayType.Vertex] = verts;
 		arrays[(int)Mesh.ArrayType.Normal] = norms;
+		arrays[(int)Mesh.ArrayType.Color] = colors;
 		arrays[(int)Mesh.ArrayType.Index] = idx;
 		mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
 	}
@@ -723,10 +849,12 @@ uniform vec3 shade_color : source_color = vec3(0.70, 0.79, 0.94);
 
 varying vec3 world_pos;
 varying vec3 world_normal;
+varying float packed;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	packed = COLOR.r;
 }
 
 float hash13(vec3 p) {
@@ -739,8 +867,10 @@ void fragment() {
 	float up = clamp(normalize(world_normal).y, 0.0, 1.0);
 	vec3 col = mix(shade_color, snow_color, smoothstep(0.3, 0.95, up));
 	col *= 0.975 + 0.025 * hash13(floor(world_pos * 37.0));
+	// Packed snow is a touch greyer and bluer, and smoother.
+	col = mix(col, col * vec3(0.86, 0.9, 0.97), packed * 0.7);
 	ALBEDO = col;
-	ROUGHNESS = 0.82;
+	ROUGHNESS = 0.82 - 0.18 * packed;
 	SPECULAR = 0.35;
 	BACKLIGHT = vec3(0.12, 0.14, 0.18);
 
@@ -750,7 +880,7 @@ void fragment() {
 	vec3 to_cam = CAMERA_POSITION_WORLD - world_pos;
 	float dist = length(to_cam);
 	float tw = fract(h * 91.7 + dot(to_cam / dist, vec3(13.1, 7.7, 11.3)) * 1.5);
-	float glint = step(0.986, h) * smoothstep(0.82, 1.0, tw) * (1.0 - smoothstep(3.0, 12.0, dist));
+	float glint = (1.0 - 0.8 * packed) * step(0.986, h) * smoothstep(0.82, 1.0, tw) * (1.0 - smoothstep(3.0, 12.0, dist));
 	EMISSION = vec3(glint * 1.6);
 }
 "

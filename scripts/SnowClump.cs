@@ -7,7 +7,7 @@ public partial class SnowClump : Node3D
 {
 	public SnowField Field;
 	public Ambience Audio;
-	public float Volume;
+	public float Mass;   // kg
 	public Vector3 Velocity;
 	public float Delay;
 
@@ -19,7 +19,7 @@ public partial class SnowClump : Node3D
 	public override void _Ready()
 	{
 		_mat ??= new StandardMaterial3D { AlbedoColor = new Color(0.95f, 0.97f, 1f), Roughness = 0.9f };
-		float r = Mathf.Clamp(Mathf.Pow(Volume, 1f / 3f) * 0.6f, 0.06f, 0.2f);
+		float r = Mathf.Clamp(Mathf.Pow(Mass / SnowField.ScoopDensity, 1f / 3f) * 0.6f, 0.06f, 0.2f);
 		_mesh = new MeshInstance3D
 		{
 			Mesh = new SphereMesh { Radius = r, Height = r * 1.6f, RadialSegments = 10, Rings = 6 },
@@ -71,10 +71,10 @@ public partial class SnowClump : Node3D
 	void Land(Vector3 p)
 	{
 		if (Field.Contains(p))
-			Field.Deposit(p, Volume, 0.26f);
+			Field.Deposit(p, Mass, 0.26f);
 		float surface = Field.SurfaceHeight(p);
-		Effects.SnowPuff(GetParent(), new Vector3(p.X, surface + 0.05f, p.Z), Mathf.Clamp(Volume / 0.01f, 0.4f, 1.2f));
-		Audio?.PlayThump(Mathf.Clamp(Volume / 0.012f, 0.3f, 1f));
+		Effects.SnowPuff(GetParent(), new Vector3(p.X, surface + 0.05f, p.Z), Mathf.Clamp(Mass / 2.5f, 0.4f, 1.2f));
+		Audio?.PlayThump(Mathf.Clamp(Mass / 3f, 0.3f, 1f));
 		QueueFree();
 	}
 }
